@@ -42,6 +42,20 @@
 
 ---
 
+## 0.2 仓库与组员上手（GitHub）
+
+- 仓库：<https://github.com/USER-1111/aeroengine-copilot>（public，可直接看、直接改）
+- 在线 Demo：<https://USER-1111.github.io/aeroengine-copilot/>（**需队长在 Settings → Pages 里选一次 `main` / `/demo`**；不想开 Pages 就双击本地 `demo/index.html`）
+- 组员三步：
+  1. 打开仓库 → 绿色 `Code` → `Download ZIP`；有 git 的用 `git clone`。
+  2. 解压后双击 `demo/index.html`，照 `demo/README.md` 的三分钟脚本走一遍。
+  3. 在 [03_团队分工.md](03_团队分工.md) 认领角色；只改自己那份文件，提交前在群里说一声。
+- 不会 git 也能改：网页上点开文件 → 右上角铅笔 → 改完 `Commit changes`；或把改好的文件发队长合并。
+
+> 仓库是公开的；如果不想公开，队长可在 Settings → General → Danger Zone 改成 Private（Pages 会失效，但本地 Demo 不受影响）。
+
+---
+
 ## 1. 三分钟能讲清的故事
 
 1. **问题**：飞行器设计早期要反复“改参数—算性能—看趋势”，传统循环求解慢，方案筛选被卡住；故障/适航知识又散落在手册、条款、事故报告里。
