@@ -45,7 +45,8 @@
 ## 0.2 仓库与组员上手（GitHub）
 
 - 仓库：<https://github.com/USER-1111/aeroengine-copilot>（public，**看**不需要权限；**改**需要队长加 collaborator，或 Fork 后提 PR）
-- 在线 Demo：<https://USER-1111.github.io/aeroengine-copilot/>（**需队长在 Settings → Pages 里选一次 `main` / `/demo`**；不想开 Pages 就双击本地 `demo/index.html`）
+- 在线 Demo：<https://USER-1111.github.io/aeroengine-copilot/>（已生成 `gh-pages` 分支；队长在 Settings → Pages 选 **`gh-pages` + `/(root)`** 一次即可。GitHub 的分支部署只允许 `/` 或 `/docs`，不能直接选 `main` + `/demo`；不想开 Pages 就双击本地 `demo/index.html`）
+- `gh-pages` 分支由 `.github/workflows/sync-demo.yml` 在 `demo/**` 有改动时自动重建，不需要手工同步。
 - 组员三步：
   1. 打开仓库 → 绿色 `Code` → `Download ZIP`；有 git 的用 `git clone`。
   2. 解压后双击 `demo/index.html`，照 `demo/README.md` 的三分钟脚本走一遍。
