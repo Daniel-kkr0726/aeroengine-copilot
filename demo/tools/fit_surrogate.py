@@ -150,17 +150,21 @@ def main():
         pred = a_test @ w
         err = pred - ys_test[:, i]
         scale = max(float(np.mean(np.abs(ys_test[:, i]))), 1e-9)
+        ss_res = float(np.sum(err ** 2))
+        ss_tot = float(np.sum((ys_test[:, i] - np.mean(ys_test[:, i])) ** 2))
+        r2 = 1.0 - ss_res / ss_tot if ss_tot > 1e-12 else 1.0
         metrics[name] = {
             "rmse": float(np.sqrt(np.mean(err ** 2))),
             "rmse_pct": float(np.sqrt(np.mean(err ** 2)) / scale * 100.0),
             "max_abs": float(np.max(np.abs(err))),
             "max_pct": float(np.max(np.abs(err)) / scale * 100.0),
+            "r2": r2,
         }
         coeffs[name] = [round(float(v), 10) for v in w]
 
     payload = {
         "meta": {
-            "generated": "2026-11-28",
+            "generated": "2026-11-30",
             "inputs": RANGES,
             "order": KEYS,
             "outputs": names,
@@ -184,9 +188,24 @@ def main():
     print("wrote", out)
     for name in names:
         m = metrics[name]
-        print(f"{name:10s} RMSE {m['rmse']:.4f} ({m['rmse_pct']:.2f}%)  max {m['max_abs']:.4f} ({m['max_pct']:.2f}%)")
-    for row in ([100.0, 0.0, 0.0, 1880.0], [30.0, 0.0, 0.0, 1880.0], [100.0, 10668.0, 0.8, 1880.0]):
-        print("cycle", row, ["%.2f" % v for v in cycle(*row)])
+        print(
+            f"{name:10s} RMSE {m['rmse']:.4f} ({m['rmse_pct']:.2f}%)  "
+            f"max {m['max_abs']:.4f} ({m['max_pct']:.2f}%)  R2 {m['r2']:.6f}"
+        )
+
+    presets = [
+        ("idle", [27.0, 0.0, 0.0, 1880.0]),
+        ("cruise", [82.0, 10668.0, 0.78, 1820.0]),
+        ("takeoff", [100.0, 0.0, 0.25, 1920.0]),
+        ("bird_base", [85.0, 1200.0, 0.32, 1900.0]),
+    ]
+    print("\n--- Preset comparison (0D cycle vs surrogate) ---")
+    for label, row in presets:
+        c_val = cycle(*row)
+        f_row = features(np.array([row]))[0]
+        s_val = [float(f_row @ np.array(coeffs[n])) for n in names]
+        print(f"{label:10s} cycle    ", [round(v, 2) for v in c_val])
+        print(f"{label:10s} surrogate", [round(v, 2) for v in s_val])
 
 
 if __name__ == "__main__":
