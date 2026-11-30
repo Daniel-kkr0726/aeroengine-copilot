@@ -31,29 +31,31 @@
 ```markdown
 # 项目约定（给 AI 助手）
 
-## 技术栈
-- 前端：Vite + React + TypeScript + three@0.16x + @react-three/fiber
-- 后端：Python 3.11 + FastAPI + uvicorn
-- 数据：numpy/scipy（离线）；onnxruntime-web（在线）
-- 禁止引入新依赖，除非在 PR 说明理由并获得 owner 同意
+## 技术栈（2026-11-30 更新：教学演示版）
+- 前端：**原生 HTML + JS 单页**（`demo/index.html`），无构建步骤；three.js 本地 `demo/vendor/three.min.js`
+- 后端：**无**（纯静态，双击即开）
+- 数据：浏览器内 JS 0D 简化循环 + `demo/assets/surrogate.js` 多项式代理
+- 离线/在线：默认离线；在线只走**本地小代理**（可选），Key 不进仓库
+- 禁止引入新依赖/新框架（React/Vite/FastAPI/ONNX/向量库一律不做），除非队长同意并写进 10 号文档
 
 ## 代码规范
-- TypeScript strict；Python 用 ruff + black
+- 纯 JS（ES2020），不用 TypeScript；变量/函数命名用英文，注释用中文
 - 每个模块一个 README：启动方式、输入输出、负责人
-- 不写 `any`；不吞异常；所有外部输入做校验
-- 注释用中文，解释“为什么”，不解释“是什么”
+- 不吞异常；所有外部输入（工具参数、用户输入）做**白名单与范围校验**
+- 注释解释“为什么”，不解释“是什么”
 
 ## 目录
-- apps/web 前端；apps/api 后端；packages/cycle 循环模型；
-  packages/surrogate 代理模型；packages/rag 检索；data 资料与剧本
+- `demo/`：作品本体（index.html、assets/app.js、surrogate.js，新增 teaching_script.js / tools.js / kb.js）
+- `demo/tools/fit_surrogate.py`：采样与拟合脚本（Python，需 numpy）
+- `scripts/`：任务看板等工具脚本；根目录 00—10 号文档
 
 ## 命令
-- 前端：pnpm dev / pnpm build
-- 后端：uvicorn apps.api.main:app --reload
-- 测试：pytest；前端 vitest
+- 打开作品：双击 `demo/index.html`（或 `python -m http.server 8099`）
+- 重训代理：`python demo/tools/fit_surrogate.py`
+- 测试：手动点一遍 06 §6.6 检查表（无自动化测试框架）
 
 ## 禁止
-- 提交 .env、密钥、大文件（>10MB）
+- 提交 .env、密钥、大文件（>10MB）；提交 09 号内部报告
 - 修改 data/sources.md 之外的资料登记
 - 使用任何非公开的发动机型号数据
 - 直接 push main
@@ -72,11 +74,11 @@
 ### 模板 A：让它先出方案（探路）
 
 ```text
-【背景】我们在做“涡扇发动机设计分析 + 问答”的参赛作品（南航 AI 创新赛·赛道五），5 个大一学生，12 天，
-技术栈 Vite+React+Three.js / FastAPI / ONNX。
+【背景】我们在做"涡扇发动机交互式教学与演示"的参赛作品（南航 AI 创新赛·赛道五），5 个大一学生，9 天，
+作品是纯静态单页 Demo（原生 JS + 本地 three.js + 0D 教学模型 + 多项式代理），大模型只当 controller 调白名单工具。
 【目标】<一句话>
-【约束】① 12 天内可完成；② 不引入难维护的依赖；③ 演示优先于精度；④ 只用公开数据；⑤ 12-09 必须提交。
-【请给】3 个候选方案，每个写：做法、优点、代价、12 天内风险；最后推荐一个并说明理由。
+【约束】① 12-09 前可完成；② 不引入难维护的依赖/框架；③ 演示优先于精度；④ 只用公开数据；⑤ 断网、无 Key 也能跑。
+【请给】3 个候选方案，每个写：做法、优点、代价、9 天内风险；最后推荐一个并说明理由。
 【不要】写代码。
 ```
 
