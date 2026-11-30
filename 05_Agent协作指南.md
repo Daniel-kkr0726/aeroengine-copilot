@@ -35,7 +35,7 @@
 - 前端：**原生 HTML + JS 单页**（`demo/index.html`），无构建步骤；three.js 本地 `demo/vendor/three.min.js`
 - 后端：**无**（纯静态，双击即开）
 - 数据：浏览器内 JS 0D 简化循环 + `demo/assets/surrogate.js` 多项式代理
-- 离线/在线：默认离线；在线只走**本地小代理**（可选），Key 不进仓库
+- 离线/在线：默认离线；在线走**本地小代理**（外部 LLM API 已获允许），Key 只放代理进程的环境变量，不进仓库
 - 禁止引入新依赖/新框架（React/Vite/FastAPI/ONNX/向量库一律不做），除非队长同意并写进 10 号文档
 
 ## 代码规范

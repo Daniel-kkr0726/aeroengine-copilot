@@ -110,9 +110,11 @@ demo/
 ├─ assets/
 │  ├─ style.css            # 暗色仪表盘样式
 │  ├─ app.js               # 状态、图表、3D、问答、基准测试
-│  └─ surrogate.js         # 离线拟合的代理模型权重（自动生成）
+│  ├─ surrogate.js         # 离线拟合的代理模型权重（自动生成）
+│  └─ CREDITS.md           # 开源素材/框架来源与许可登记（作品说明与视频片尾据此注明）
 ├─ tools/
-│  └─ fit_surrogate.py     # 生成数据 + 拟合 + 导出 surrogate.js
+│  ├─ fit_surrogate.py     # 生成数据 + 拟合 + 导出 surrogate.js
+│  └─ llm_proxy.py         # （待建）30 行本地代理：转发外部 LLM API，Key 只在环境变量
 └─ vendor/
    ├─ three.min.js         # three.js r160（本地，无 CDN）
    └─ THREE-LICENSE.txt    # three.js MIT 许可
