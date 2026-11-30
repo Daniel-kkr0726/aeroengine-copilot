@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>航发智擎 · Role C 仿真自由量与 Skills 联调沙盒</title>
+<style>
+  :root { --bg:#0b1220; --card:#131d31; --line:#243350; --txt:#e7eefc; --muted:#8fa3c8; --accent:#46c8ff; --ok:#4ade9b; --warn:#fbbf24; --bad:#ff5f6d; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.5 "Segoe UI", system-ui, sans-serif; background:var(--bg); color:var(--txt); padding:20px; }
+  header { display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--line); padding-bottom:12px; margin-bottom:16px; }
+  header h1 { margin:0; font-size:18px; }
+  header p { margin:4px 0 0; color:var(--muted); font-size:12px; }
+  .grid { display:grid; grid-template-columns: 360px 1fr; gap:16px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  .card h2 { margin:0 0 10px; font-size:14px; color:var(--accent); }
+  .row { margin-bottom:10px; }
+  .row label { display:flex; justify-content:space-between; font-size:12px; color:var(--muted); margin-bottom:3px; }
+  .row label b { color:var(--txt); }
+  input[type=range] { width:100%; accent-color:var(--accent); }
+  .btns { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; }
+  button { background:#1c2b47; color:var(--txt); border:1px solid var(--line); border-radius:6px; padding:6px 10px; cursor:pointer; font-size:12px; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:#184a6e; border-color:var(--accent); }
+  .kpis { display:grid; grid-template-columns: repeat(5, 1fr); gap:10px; margin-bottom:12px; }
+  .kpi { background:#0e1729; border:1px solid var(--line); border-radius:8px; padding:10px; }
+  .kpi span { display:block; font-size:11px; color:var(--muted); }
+  .kpi b { font-size:18px; }
+  .kpi small { display:block; font-size:11px; margin-top:2px; }
+  .up { color:var(--ok); } .down { color:var(--bad); } .neutral { color:var(--muted); }
+  .tags { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
+  .tag { font-size:11px; padding:3px 8px; border-radius:999px; background:#192742; color:var(--accent); }
+  .tag.warn { background:rgba(251,191,36,.15); color:var(--warn); }
+  .tag.danger { background:rgba(255,95,109,.15); color:var(--bad); }
+  pre { background:#080e1a; border:1px solid var(--line); border-radius:8px; padding:12px; overflow:auto; max-height:360px; font-size:12px; color:#b8d4ff; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>航发智擎 · Role C 10 维自由量与 LLM Skills 联调沙盒</h1>
+    <p>纯离线调试页（不改主页面布局）：验证 window.AERO_SIM 的 10 个自由量、adjustAndSimulate 差分与 analyzeSensitivity 余量</p>
+  </div>
+  <button id="resetBtn">全部复位</button>
+</header>
+
+<div class="grid">
+  <section class="card">
+    <h2>10 个可即时计算自由量</h2>
+    <div id="sliders"></div>
+  </section>
+
+  <section class="card">
+    <h2>模拟“观众自然语言 → LLM Skill 相对调节”快捷测试</h2>
+    <div class="btns" id="skillBtns"></div>
+
+    <div class="tags" id="statusTags"></div>
+    <div class="kpis" id="kpis"></div>
+
+    <h2>接口原始返回 JSON（直接供 D 同学写 tools.js / LLM 回灌参考）</h2>
+    <pre id="jsonOut"></pre>
+  </section>
+</div>
+
+<script src="assets/surrogate.js"></script>
+<script src="assets/sim.js"></script>
+<script>
+(function () {
+  const SIM = window.AERO_SIM;
+  const state = Object.assign({}, SIM.DEFAULTS, { severity: 0, fault: false });
+  let lastDiff = null;
+
+  const SLIDER_STEP = { n1: 0.5, h: 100, ma: 0.01, t4: 5, deltaISA: 1, bprScale: 0.02, etaFan: 0.01, etaComp: 0.01, etaTurb: 0.01, severity: 0.05 };
+  const slidersEl = document.getElementById('sliders');
+
+  SIM.DOF_CATALOG.forEach((d) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'row';
+    wrap.innerHTML = `<label><span>${d.name} (${d.key})</span><b id="val_${d.key}"></b></label>` +
+      `<input id="inp_${d.key}" type="range" min="${d.range[0]}" max="${d.range[1]}" step="${SLIDER_STEP[d.key]}" value="${d.default}">`;
+    slidersEl.appendChild(wrap);
+    wrap.querySelector('input').addEventListener('input', (e) => {
+      const v = Number(e.target.value);
+      state[d.key] = v;
+      if (d.key === 'severity') state.fault = v > 0 ? 'bird_strike' : false;
+      lastDiff = null;
+      render();
+    });
+  });
+
+  const SKILLS = [
+    { label: '“马力大一点” (+6% N1)', deltas: { deltaN1: 6 } },
+    { label: '“燃烧室稍微热一点” (+40K T4)', deltas: { deltaT4: 40 } },
+    { label: '“夏天大热天起飞” (+20°C ΔISA)', deltas: { deltaISA: 20 } },
+    { label: '“风扇做大/大涵道比” (1.3× BPR)', deltas: { bprScale: 1.3 } },
+    { label: '“风扇轻微磨损” (0.88× ηFan)', deltas: { etaFan: 0.88 } },
+    { label: '“涡轮热端烧蚀” (0.88× ηTurb)', deltas: { etaTurb: 0.88 } },
+    { label: '“中度撞鸟” (severity=0.5)', deltas: { fault: 'bird_strike', severity: 0.5 } },
+    { label: '“测试越界保护” (N1=140, H=20000)', deltas: { n1: 140, h: 20000 } }
+  ];
+
+  const skillWrap = document.getElementById('skillBtns');
+  SKILLS.forEach((sk) => {
+    const btn = document.createElement('button');
+    btn.className = 'primary';
+    btn.textContent = sk.label;
+    btn.addEventListener('click', () => {
+      const res = SIM.adjustAndSimulate(state, sk.deltas);
+      Object.assign(state, res.after.inputs, { fault: res.after.fault, severity: res.after.severity });
+      lastDiff = res;
+      syncSliders();
+      render(res);
+    });
+    skillWrap.appendChild(btn);
+  });
+
+  document.getElementById('resetBtn').addEventListener('click', () => {
+    Object.assign(state, SIM.PRESETS.reset, { fault: false, severity: 0 });
+    lastDiff = null;
+    syncSliders();
+    render();
+  });
+
+  function syncSliders() {
+    SIM.DOF_CATALOG.forEach((d) => {
+      const inp = document.getElementById('inp_' + d.key);
+      if (inp) inp.value = state[d.key];
+    });
+  }
+
+  function fmtDelta(v, unit, invertGood) {
+    if (v === undefined || v === null) return '<small class="neutral">—</small>';
+    const sign = v > 0 ? '+' : '';
+    const cls = Math.abs(v) < 1e-3 ? 'neutral' : ((v > 0) !== Boolean(invertGood) ? 'up' : 'down');
+    return `<small class="${cls}">${sign}${v.toFixed(1)} ${unit}</small>`;
+  }
+
+  function render(adjRes) {
+    SIM.DOF_CATALOG.forEach((d) => {
+      document.getElementById('val_' + d.key).textContent = `${state[d.key]} ${d.unit}`;
+    });
+    const simRes = adjRes ? adjRes.after : SIM.runSimulation(state);
+    const sens = SIM.analyzeSensitivity(state, 'n1', 5);
+    const diff = adjRes ? adjRes.diff : null;
+
+    const tags = [
+      `<span class="tag">当前内核：${simRes.model === 'surrogate' ? '多项式代理' : '0D 循环'}</span>`,
+      `<span class="tag">求解耗时：${simRes.elapsedUs.toFixed(1)} µs</span>`,
+      `<span class="tag">距 EGT 红线余量：${sens.safetyMargins.egtToRedlineC.toFixed(0)} °C</span>`
+    ];
+    simRes.warnings.forEach((w) => tags.push(`<span class="tag warn">⚠ ${w}</span>`));
+    simRes.alerts.forEach((a) => tags.push(`<span class="tag ${a.level === 'danger' ? 'danger' : 'warn'}">● ${a.text}</span>`));
+    document.getElementById('statusTags').innerHTML = tags.join('');
+
+    const kpiData = [
+      ['推力 F', `${simRes.F.toFixed(1)} kN`, diff ? fmtDelta(diff.F, 'kN', false) : '<small class="neutral">基线</small>'],
+      ['排气温度 EGT', `${simRes.egt.toFixed(0)} °C`, diff ? fmtDelta(diff.egt, '°C', true) : '<small class="neutral">红线 950°C</small>'],
+      ['耗油率 SFC', `${simRes.sfc.toFixed(1)}`, diff ? fmtDelta(diff.sfc, '', true) : '<small class="neutral">kg/(kN·h)</small>'],
+      ['HPC 喘振裕度', `${simRes.smHpc.toFixed(1)} %`, diff ? fmtDelta(diff.smHpc, '%', false) : '<small class="neutral">黄线 10%</small>'],
+      ['风扇喘振裕度', `${simRes.smFan.toFixed(1)} %`, diff ? fmtDelta(diff.smFan, '%', false) : '<small class="neutral">黄线 10%</small>']
+    ];
+    document.getElementById('kpis').innerHTML = kpiData.map(([k, v, d]) =>
+      `<div class="kpi"><span>${k}</span><b>${v}</b>${d}</div>`).join('');
+
+    document.getElementById('jsonOut').textContent = JSON.stringify(adjRes || { sim: simRes, sensitivityN1Plus5: sens }, null, 2);
+  }
+
+  syncSliders();
+  render();
+})();
+</script>
+</body>
+</html>
