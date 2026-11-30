@@ -6,144 +6,17 @@
   'use strict';
 
   // ============================================================
-  // 1. 代理模型（离线拟合的多项式响应面）
+  // 1–3. 仿真引擎委托（由 assets/sim.js 提供 window.AERO_SIM）
   // ============================================================
 
+  const SIM = window.AERO_SIM;
   const SUR = window.SURROGATE;
-  const ORDER = SUR.meta.order;               // ['n1','h','ma','t4']
-  const RANGES = SUR.meta.inputs;
-  const TERMS = SUR.meta.terms;
-  const OUTS = SUR.meta.outputs;              // [thrust_kN, sfc, egt_C, sm_hpc, sm_fan]
-  const W = SUR.weights;
-
-  function normalize(vals) {
-    const x = new Array(4);
-    for (let i = 0; i < 4; i++) {
-      const r = RANGES[ORDER[i]];
-      x[i] = 2 * (vals[i] - r[0]) / (r[1] - r[0]) - 1;
-    }
-    return x;
-  }
-
-  function features(x) {
-    const out = new Array(TERMS.length);
-    for (let t = 0; t < TERMS.length; t++) {
-      const e = TERMS[t];
-      let v = 1;
-      for (let i = 0; i < 4; i++) {
-        const p = e[i];
-        if (p === 1) v *= x[i];
-        else if (p === 2) v *= x[i] * x[i];
-        else if (p === 3) v *= x[i] * x[i] * x[i];
-        else if (p > 3) v *= Math.pow(x[i], p);
-      }
-      out[t] = v;
-    }
-    return out;
-  }
-
-  function surrogate(vals) {
-    const f = features(normalize(vals));
-    const dot = (weights) => {
-      let s = 0;
-      for (let i = 0; i < f.length; i++) s += f[i] * weights[i];
-      return s;
-    };
-    return {
-      F: dot(W.thrust_kN),
-      sfc: dot(W.sfc),
-      egt: dot(W.egt_C),
-      smHpc: dot(W.sm_hpc),
-      smFan: dot(W.sm_fan)
-    };
-  }
-
-  // ============================================================
-  // 2. 0D 循环（用于“循环 vs 代理”的现场对比）
-  // ============================================================
-
-  const R_GAS = 287.05, CP = 1004.5, GAMMA = 1.4, LHV = 43.0e6;
-
-  function isa(h) {
-    const t = 288.15 - 0.0065 * h;
-    const p = 101325 * Math.pow(t / 288.15, 5.25588);
-    return [t, p];
-  }
-
-  function cycle(vals) {
-    const [n1, h, ma, t4max] = vals;
-    const n = n1 / 100;
-    const [t0, p0] = isa(h);
-    const a0 = Math.sqrt(GAMMA * R_GAS * t0);
-    const v0 = ma * a0;
-    const tt0 = t0 * (1 + 0.2 * ma * ma);
-    const pt0 = p0 * Math.pow(tt0 / t0, 3.5);
-    const sigma = pt0 / 101325;
-
-    const mdot = 360 * Math.pow(n, 1.15) * Math.pow(sigma, 0.55) * Math.sqrt(288.15 / tt0) * (1 + 0.05 * ma);
-    const fpr = 1.18 + 0.42 * n * n;
-    const opr = 7 + 30 * n * n;
-    const bpr = 5.6 - 1.4 * n;
-    const t4 = 950 + (t4max - 950) * Math.pow(n, 1.1);
-
-    const tt13 = tt0 * (1 + (Math.pow(fpr, 0.2857) - 1) / 0.90);
-    const tt3 = tt13 * (1 + (Math.pow(opr, 0.2857) - 1) / 0.88);
-    const dtCore = tt3 - tt13;
-    const dtFan = tt13 - tt0;
-    const dtTurb = dtCore + (1 + bpr) * dtFan * 0.98;
-    const tt5 = Math.max(t4 - dtTurb / 0.99, 650);
-
-    const tr = Math.max(0.30, 1 - dtTurb / (0.90 * t4));
-    const pt5 = pt0 * fpr * opr * Math.pow(tr, 3.5);
-    const mcore = mdot / (1 + bpr);
-    const mby = mdot - mcore;
-
-    let fcore;
-    const npr = pt5 / p0;
-    if (npr > 1.85) {
-      const t5 = tt5 * (2 / (GAMMA + 1));
-      const v5 = Math.sqrt(GAMMA * R_GAS * t5);
-      const p5 = pt5 / 1.85;
-      const rho5 = p5 / (R_GAS * t5);
-      const a5 = mcore / (rho5 * v5);
-      fcore = mcore * (v5 - v0) + (p5 - p0) * a5;
-    } else {
-      const v5 = Math.sqrt(2 * CP * tt5 * (1 - Math.pow(1 / npr, 0.2857)));
-      fcore = mcore * (v5 - v0);
-    }
-
-    let ffan;
-    const pt13 = pt0 * fpr;
-    const nprb = pt13 / p0;
-    if (nprb > 1.85) {
-      const t13 = tt13 * (2 / (GAMMA + 1));
-      const v13 = Math.sqrt(GAMMA * R_GAS * t13);
-      const p13 = pt13 / 1.85;
-      const rho13 = p13 / (R_GAS * t13);
-      const a13 = mby / (rho13 * v13);
-      ffan = mby * (v13 - v0) + (p13 - p0) * a13;
-    } else {
-      const v13 = Math.sqrt(2 * CP * tt13 * (1 - Math.pow(1 / nprb, 0.2857)));
-      ffan = mby * (v13 - v0);
-    }
-
-    const thrust = 0.96 * (fcore + ffan) / 1000;
-    const mf = 1.45 * mcore * CP * (t4 - tt3) / (LHV * 0.995);
-    const sfc = mf / Math.max(thrust, 1) * 3600;
-    const egt = tt5 - 273.15;
-    const smHpc = 34 - 8 * n - 14 * (t4 - 1200) / 700 - 4 * ma;
-    const smFan = 30 - 6 * n - 6 * (t4 - 1200) / 700 - 3 * ma;
-    return { F: thrust, sfc, egt, smHpc, smFan, t4, opr, fpr, bpr, mf };
-  }
-
-  // ============================================================
-  // 3. 状态与求解
-  // ============================================================
 
   const state = {
     n1: 85, h: 0, ma: 0.25, t4: 1880,
     model: 'surrogate',       // 'surrogate' | 'cycle'
     fault: false,
+    severity: 1.0,
     selected: null,
     cut: 0.34
   };
@@ -153,34 +26,15 @@
   function vals() { return [state.n1, state.h, state.ma, state.t4]; }
 
   function solve(withFault = true) {
-    const v = vals();
-    let r;
-    if (state.model === 'cycle') {
-      r = cycle(v);
-    } else {
-      const s = surrogate(v);
-      // 供故障与卡片使用的派生量
-      const n = state.n1 / 100;
-      r = Object.assign({}, s, {
-        t4: 950 + (state.t4 - 950) * Math.pow(n, 1.1),
-        opr: 7 + 30 * n * n,
-        fpr: 1.18 + 0.42 * n * n,
-        bpr: 5.6 - 1.4 * n,
-        mf: s.sfc * s.F / 3600
-      });
-    }
-    if (!withFault) return r;
-    if (state.fault) {
-      r = Object.assign({}, r, {
-        F: r.F * 0.80,
-        sfc: r.sfc / 0.80,
-        egt: r.egt + 60,
-        smFan: r.smFan - 9,
-        smHpc: r.smHpc - 3,
-        mf: r.mf * 0.97
-      });
-    }
-    return r;
+    return SIM.runSimulation({
+      n1: state.n1,
+      h: state.h,
+      ma: state.ma,
+      t4: state.t4,
+      model: state.model,
+      fault: withFault && state.fault ? 'bird_strike' : false,
+      severity: withFault && state.fault ? state.severity : 0
+    });
   }
 
   const $ = (id) => document.getElementById(id);
@@ -202,24 +56,16 @@
   const chartSeries = {};
 
   function sweep(key, withFault = true) {
-    const out = [];
-    for (let n = 20; n <= 100; n += 2) {
-      const v = [n, state.h, state.ma, state.t4];
-      let r;
-      if (state.model === 'cycle') r = cycle(v);
-      else {
-        const s = surrogate(v);
-        r = { F: s.F, egt: s.egt, sfc: s.sfc, smHpc: s.smHpc, smFan: s.smFan };
-      }
-      if (withFault && state.fault) {
-        r = Object.assign({}, r, {
-          F: r.F * 0.80, sfc: r.sfc / 0.80, egt: r.egt + 60,
-          smHpc: r.smHpc - 3, smFan: r.smFan - 9
-        });
-      }
-      out.push({ x: n, y: r[key] });
-    }
-    return out;
+    const res = SIM.sweepN1({
+      n1: state.n1,
+      h: state.h,
+      ma: state.ma,
+      t4: state.t4,
+      model: state.model,
+      fault: withFault && state.fault ? 'bird_strike' : false,
+      severity: withFault && state.fault ? state.severity : 0
+    }, 2);
+    return res.points.map(pt => ({ x: pt.n1, y: pt[key] }));
   }
 
   function drawChart(name) {
@@ -1164,38 +1010,18 @@
   // ============================================================
 
   function bench() {
-    const v = vals();
     const out = $('benchOut');
+    const b = SIM.benchmark({ n1: state.n1, h: state.h, ma: state.ma, t4: state.t4 });
 
-    const measure = (fn) => {
-      let n = 0;
-      const t0 = performance.now();
-      let t = t0;
-      while (t - t0 < 6 && n < 400000) {
-        fn();
-        n++;
-        t = performance.now();
-        if (n > 400 && t === t0) break;
-      }
-      return { per: (t - t0) / Math.max(n, 1), n };
-    };
-
-    // 预热
-    for (let i = 0; i < 50; i++) { cycle(v); surrogate(v); }
-
-    const c = measure(() => cycle(v).F);
-    const s = measure(() => surrogate(v).F);
-
-    if (!(c.per > 0) || !(s.per > 0)) {
-      out.innerHTML = '当前环境计时精度不足（无头浏览器/虚拟时钟）。在本地浏览器中打开再点一次即可。';
+    if (!b.ok) {
+      out.innerHTML = `${b.reason}。在本地浏览器中打开再点一次即可。`;
       return;
     }
 
-    const speed = c.per / s.per;
     out.innerHTML =
-      `0D 循环 <b>${(c.per * 1000).toFixed(0)} µs</b>/点 · 代理 <b>${(s.per * 1000).toFixed(2)} µs</b>/点<br>` +
-      `加速 <b>${speed.toFixed(0)}×</b> · 整条 81 点曲线：<b>${(c.per * 81).toFixed(1)} ms</b> → <b>${(s.per * 81).toFixed(2)} ms</b>` +
-      `<br><span style="color:#6f809f">代理模型留出集误差：推力 ${SUR.meta.metrics.thrust_kN.rmse_pct.toFixed(1)}% · EGT ${SUR.meta.metrics.egt_C.rmse_pct.toFixed(2)}%</span>`;
+      `0D 循环 <b>${b.cycleUs.toFixed(0)} µs</b>/点 · 代理 <b>${b.surrogateUs.toFixed(2)} µs</b>/点<br>` +
+      `加速 <b>${b.speedup.toFixed(0)}×</b> · 整条 81 点曲线：<b>${b.curve81CycleMs.toFixed(1)} ms</b> → <b>${b.curve81SurrogateMs.toFixed(2)} ms</b>` +
+      `<br><span style="color:#6f809f">代理模型留出集误差：推力 ${b.metrics.thrust_kN.rmse_pct.toFixed(2)}% · EGT ${b.metrics.egt_C.rmse_pct.toFixed(2)}%</span>`;
   }
 
   // ============================================================
