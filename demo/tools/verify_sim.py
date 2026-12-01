@@ -1,10 +1,14 @@
-"""Automated verification suite for Role C (Simulation / Data / Surrogate).
+"""Automated verification suite for Role C (Simulation / Data / Surrogate / 10-DOF Skills).
 
 Checks:
   1. JS vs Python 0D cycle numerical parity across 100 random valid operating points (< 1e-6).
-  2. Physical trends across idle / cruise / takeoff presets and bird-strike fault injection.
-  3. Envelope clamping, NaN/null/out-of-range input resilience, and alias compatibility (alt, N1 in 0..1).
-  4. Single-point and 81-point sweep latency (< 100 ms target) + cycle vs surrogate benchmark.
+  2. Physical trends across idle / cruise / takeoff presets.
+  3. Bird-strike fault direction & severity scaling.
+  4. Edge-case resilience, envelope clamping, aliases & fallback.
+  5. Single-point and 81-point sweep latency (< 100 ms target) + benchmark.
+  6. Extended 5 DOFs (deltaISA, bprScale, etaFan, etaComp, etaTurb) physical trends & auto-switch to 0D cycle.
+  7. adjustAndSimulate() before/after/diff accuracy for relative audience prompts.
+  8. analyzeSensitivity() safety margins & DOF_CATALOG completeness.
 
 Run:
     python3 demo/tools/verify_sim.py
@@ -30,7 +34,6 @@ const vm = require('vm');
 const root = process.argv[1];
 const payload = JSON.parse(fs.readFileSync(0, 'utf8'));
 
-// 模拟浏览器全局 window.SURROGATE
 const sandbox = { window: {}, globalThis: {} };
 sandbox.globalThis = sandbox;
 vm.runInNewContext(fs.readFileSync(path.join(root, 'assets', 'surrogate.js'), 'utf8'), sandbox);
@@ -59,14 +62,32 @@ const birdFull = sim.runSimulation({ n1: 85, h: 1200, ma: 0.32, t4: 1900, model:
 
 const edgeCases = [
   { name: 'nan_inputs', params: { n1: NaN, h: 'abc', ma: null, t4: undefined } },
-  { name: 'below_envelope', params: { n1: -10, h: -500, ma: -0.2, t4: 1000 } },
-  { name: 'above_envelope', params: { n1: 150, h: 25000, ma: 2.0, t4: 2500, fault: 'bird_strike', severity: 3.0 } },
+  { name: 'below_envelope', params: { n1: -10, h: -500, ma: -0.2, t4: 1000, deltaISA: -99, bprScale: 0.1 } },
+  { name: 'above_envelope', params: { n1: 150, h: 25000, ma: 2.0, t4: 2500, deltaISA: 80, etaFan: 2.0, fault: 'bird_strike', severity: 3.0 } },
   { name: 'ratio_n1_and_alt_alias', params: { N1: 0.85, alt: 5000, mach: 0.5, T4: 1850 } },
   { name: 'no_surrogate_fallback', params: { n1: 85, h: 0, ma: 0.25, t4: 1880, model: 'surrogate' }, noSurrogate: true },
 ].map((tc) => ({
   name: tc.name,
   result: sim.runSimulation(tc.params, tc.noSurrogate ? { surrogate: null } : opts),
 }));
+
+// 6. 5 个扩展自由量物理方向检验（以海平面 85% 为基线）
+const extBase = sim.runSimulation({ n1: 85, h: 0, ma: 0.25, t4: 1880, model: 'cycle' }, opts);
+const extTests = {
+  base: extBase,
+  hotDay: sim.runSimulation({ n1: 85, h: 0, ma: 0.25, t4: 1880, deltaISA: 20, model: 'surrogate' }, opts),
+  highBpr: sim.runSimulation({ n1: 85, h: 0, ma: 0.25, t4: 1880, bprScale: 1.3, model: 'surrogate' }, opts),
+  wornFan: sim.runSimulation({ n1: 85, h: 0, ma: 0.25, t4: 1880, etaFan: 0.88, model: 'surrogate' }, opts),
+  dirtyComp: sim.runSimulation({ n1: 85, h: 0, ma: 0.25, t4: 1880, etaComp: 0.88, model: 'surrogate' }, opts),
+  wornTurb: sim.runSimulation({ n1: 85, h: 0, ma: 0.25, t4: 1880, etaTurb: 0.88, model: 'surrogate' }, opts),
+};
+
+// 7. adjustAndSimulate 相对增量测试
+const adjPowerUp = sim.adjustAndSimulate({ n1: 80, h: 0, ma: 0.25, t4: 1880 }, { deltaN1: 8 }, opts);
+const adjHotter = sim.adjustAndSimulate({ n1: 85, h: 0, ma: 0.25, t4: 1880 }, { deltaT4: 40 }, opts);
+
+// 8. analyzeSensitivity & DOF_CATALOG
+const sensN1 = sim.analyzeSensitivity({ n1: 85, h: 0, ma: 0.25, t4: 1880 }, 'n1', 5, opts);
 
 const sweepSur = sim.sweepN1({ h: 0, ma: 0.25, t4: 1880, model: 'surrogate' }, 1, opts);
 const sweepCyc = sim.sweepN1({ h: 0, ma: 0.25, t4: 1880, model: 'cycle' }, 1, opts);
@@ -77,6 +98,11 @@ process.stdout.write(JSON.stringify({
   presets,
   bird: { healthy: birdHealthy, half: birdHalf, full: birdFull },
   edgeCases,
+  extTests,
+  adjPowerUp,
+  adjHotter,
+  sensN1,
+  dofCatalog: sim.DOF_CATALOG,
   sweep: {
     surPoints: sweepSur.points.length,
     surMs: sweepSur.elapsedMs,
@@ -171,7 +197,42 @@ def main():
         f"bench cycle={b['cycleUs']:.2f}us vs sur={b['surrogateUs']:.2f}us (ratio={b['speedup']:.2f}x)"
     )
 
-    print("\nALL ROLE-C SIMULATION CHECKS PASSED.")
+    # 6. Extended 5 DOFs physical trends & auto-switch to 0D cycle
+    et = data["extTests"]
+    eb = et["base"]
+    for key in ("hotDay", "highBpr", "wornFan", "dirtyComp", "wornTurb"):
+        assert et[key]["model"] == "cycle" and et[key]["extendedDofActive"] is True, f"{key} should auto-switch to 0D cycle"
+    assert et["hotDay"]["F"] < eb["F"], "Hot day (+20C ISA) should reduce thrust"
+    assert et["highBpr"]["sfc"] < eb["sfc"], "Higher BPR should improve (lower) SFC"
+    assert et["wornFan"]["F"] < eb["F"] and et["wornFan"]["smFan"] < eb["smFan"], "Worn fan should drop thrust & fan margin"
+    assert et["dirtyComp"]["F"] < eb["F"] and et["dirtyComp"]["smHpc"] < eb["smHpc"], "Dirty compressor should drop thrust & HPC margin"
+    assert et["wornTurb"]["F"] < eb["F"] and et["wornTurb"]["egt"] > eb["egt"], "Worn turbine should drop thrust & raise EGT"
+    print(
+        f"[PASS] 6. Extended 5 DOFs verified: hotDay F={et['hotDay']['F']:.1f}kN (<{eb['F']:.1f}), "
+        f"highBpr SFC={et['highBpr']['sfc']:.1f} (<{eb['sfc']:.1f}), "
+        f"wornTurb EGT={et['wornTurb']['egt']:.1f}C (>{eb['egt']:.1f})"
+    )
+
+    # 7. adjustAndSimulate before/after/diff
+    ap = data["adjPowerUp"]
+    ah = data["adjHotter"]
+    assert ap["diff"]["F"] > 0 and ap["after"]["inputs"]["n1"] == 88
+    assert ah["diff"]["egt"] > 0 and ah["after"]["inputs"]["t4"] == 1920
+    print(
+        f"[PASS] 7. adjustAndSimulate(): +8% N1 -> dF=+{ap['diff']['F']:.1f}kN (+{ap['diff']['F_pct']:.1f}%), "
+        f"+40K T4 -> dEGT=+{ah['diff']['egt']:.1f}C"
+    )
+
+    # 8. analyzeSensitivity & DOF_CATALOG
+    sn = data["sensN1"]
+    assert sn["actualDelta"] == 5 and sn["responseDelta"]["F"] > 0 and sn["safetyMargins"]["egtToRedlineC"] > 0
+    assert len(data["dofCatalog"]) == 10, f"Expected 10 DOFs in catalog, got {len(data['dofCatalog'])}"
+    print(
+        f"[PASS] 8. analyzeSensitivity() & DOF_CATALOG (10 DOFs): "
+        f"EGT margin={sn['safetyMargins']['egtToRedlineC']:.1f}C, +5% N1 -> +{sn['responseDelta']['F']:.1f}kN"
+    )
+
+    print("\nALL 8 ROLE-C SIMULATION & SKILLS CHECKS PASSED.")
 
 
 if __name__ == "__main__":
