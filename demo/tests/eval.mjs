@@ -159,11 +159,17 @@ for (const [name, args] of BAD) {
   console.log(`  ${ok ? 'BLOCK' : 'LEAK '} ${name}(${JSON.stringify(args)})${ok ? '' : ' ← 没拦住！'}`);
 }
 
+const answered = results.filter((r) => !r.refused);
+const cited = answered.filter((r) => r.cite).length;
 const report = {
   generatedAt: new Date().toISOString(),
   total: CASES.length,
   pass,
   accuracy: (pass / CASES.length * 100).toFixed(1) + '%',
+  answered: answered.length,
+  cited,
+  citeRate: answered.length ? (cited / answered.length * 100).toFixed(1) + '%' : '—',
+  refusalRate: (results.filter((r) => r.refused).length / CASES.length * 100).toFixed(1) + '%',
   refuseBlocked: `${blocked}/${BAD.length}`,
   results
 };
