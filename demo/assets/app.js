@@ -68,6 +68,11 @@
       h: state.h,
       ma: state.ma,
       t4: state.t4,
+      deltaISA: state.deltaISA,
+      bprScale: state.bprScale,
+      etaFan: state.etaFan,
+      etaComp: state.etaComp,
+      etaTurb: state.etaTurb,
       model: state.model,
       fault: withFault && state.fault ? 'bird_strike' : false,
       severity: withFault && state.fault ? state.severity : 0
@@ -880,6 +885,8 @@
     }
   }
 
+  const EXTRA_DEFAULTS = { deltaISA: 0, bprScale: 1, etaFan: 1, etaComp: 1, etaTurb: 1 };
+
   function applyPreset(name) {
     const presets = {
       idle: { n1: 27, h: 0, ma: 0, t4: 1880, fault: false },
@@ -888,11 +895,11 @@
       reset: { n1: 85, h: 0, ma: 0.25, t4: 1880, fault: false }
     };
     if (name === 'bird') {
-      setState({ n1: 85, h: 1200, ma: 0.32, t4: 1900, fault: true });
+      setState(Object.assign({}, EXTRA_DEFAULTS, { n1: 85, h: 1200, ma: 0.32, t4: 1900, fault: true }));
       highlight('fan');
       return 'bird';
     }
-    setState(presets[name]);
+    setState(Object.assign({}, EXTRA_DEFAULTS, presets[name]));
     return name;
   }
 
@@ -1489,7 +1496,20 @@
       ['setCamera bogus', () => ENGINE_UI.setCamera('nope'), false],
       ['highlightPart wing', () => ENGINE_UI.highlightPart('wing'), false],
       ['setCondition empty', () => ENGINE_UI.setCondition({}), false],
-      ['ask 高温', () => { const r = window.AERO_ROUTER.ask('夏天高温起飞会怎样'); return { ok: r.intent === 'kb:hot_day_isa', intent: r.intent }; }, true]
+      ['ask 高温', () => { const r = window.AERO_ROUTER.ask('夏天高温起飞会怎样'); return { ok: r.intent === 'kb:hot_day_isa', intent: r.intent }; }, true],
+      ['reset clears extras', () => {
+        window.AERO_TOOLS.call('set_condition', { deltaISA: 20, bprScale: 1.3 });
+        window.AERO_TOOLS.call('set_condition', { preset: 'reset' });
+        const st = ENGINE_UI.getState();
+        return { ok: st.deltaISA === 0 && st.bprScale === 1 && st.etaFan === 1, state: { deltaISA: st.deltaISA, bprScale: st.bprScale } };
+      }, true],
+      ['sweep uses extras', () => {
+        window.AERO_TOOLS.call('set_condition', { deltaISA: 20 });
+        const before = ENGINE_UI.getResult().F;
+        window.AERO_TOOLS.call('set_condition', { deltaISA: 0 });
+        const after = ENGINE_UI.getResult().F;
+        return { ok: Math.abs(before - after) > 1e-6, before, after };
+      }, true]
     ];
     const rows = [];
     let pass = 0;
