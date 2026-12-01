@@ -1261,6 +1261,9 @@
       setTimeout(bench, 800);
     } else if (location.hash === '#takeoff') {
       setTimeout(() => applyPreset('takeoff'), 400);
+    } else if (location.hash === '#teach') {
+      // 演示用：打开即从第一步开始讲
+      setTimeout(() => { if (window.TEACH_UI) window.TEACH_UI.start(0); }, 600);
     }
   }
 
