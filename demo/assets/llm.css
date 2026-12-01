@@ -1,0 +1,340 @@
+/* 航发智擎 · 在线大模型 UI（设置窗 / 状态药丸 / 决策轨迹）
+ * 只在 llm.js 启用时生效，不改动原有布局与配色变量。
+ */
+
+/* ---------- 顶栏状态药丸 ---------- */
+.pill-llm-off,
+.pill-llm-on {
+  font-variant-numeric: tabular-nums;
+  transition: background .2s, color .2s;
+}
+
+.pill-llm-off {
+  background: rgba(120, 140, 170, .14);
+  color: #8ea0bd;
+  border: 1px solid rgba(120, 140, 170, .28);
+}
+
+.pill-llm-on {
+  background: rgba(60, 200, 140, .16);
+  color: #45d69a;
+  border: 1px solid rgba(60, 200, 140, .38);
+  box-shadow: 0 0 0 3px rgba(60, 200, 140, .08);
+}
+
+/* ---------- 设置按钮 ---------- */
+.llm-gear {
+  appearance: none;
+  border: 1px solid rgba(140, 160, 190, .28);
+  background: rgba(255, 255, 255, .04);
+  color: #b9c7dc;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  margin-left: auto;
+  margin-right: 10px;
+  transition: all .18s;
+}
+
+.llm-gear:hover {
+  color: #fff;
+  border-color: rgba(90, 170, 255, .6);
+  background: rgba(90, 170, 255, .12);
+  transform: rotate(45deg);
+}
+
+/* ---------- 快捷问句（controller 示范） ---------- */
+.quick-llm {
+  padding-top: 0;
+}
+
+.quick-llm button {
+  border-style: dashed;
+  opacity: .88;
+}
+
+.quick-llm button:hover {
+  opacity: 1;
+  border-color: rgba(90, 170, 255, .55);
+  color: #cfe4ff;
+}
+
+/* ---------- 决策轨迹 ---------- */
+.trace {
+  margin-top: 10px;
+  border-top: 1px dashed rgba(140, 160, 190, .22);
+  padding-top: 8px;
+  font-size: 12px;
+}
+
+.trace > summary {
+  cursor: pointer;
+  color: #8ea0bd;
+  user-select: none;
+  letter-spacing: .2px;
+}
+
+.trace > summary:hover {
+  color: #b9d0ee;
+}
+
+.trace ol {
+  margin: 8px 0 0 18px;
+  padding: 0;
+}
+
+.trace li {
+  margin-bottom: 8px;
+  color: #b9c7dc;
+  line-height: 1.6;
+}
+
+.trace code {
+  color: #79b8ff;
+  background: rgba(90, 170, 255, .10);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 11.5px;
+}
+
+.trace-args {
+  color: #8ea0bd;
+  font-size: 11.5px;
+  word-break: break-all;
+  margin-left: 4px;
+}
+
+.trace-ms {
+  float: right;
+  color: #6f809f;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+}
+
+.trace-out {
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  background: rgba(10, 16, 26, .55);
+  border-left: 2px solid rgba(90, 170, 255, .35);
+  border-radius: 0 5px 5px 0;
+  color: #93a4bf;
+  font-size: 11px;
+  line-height: 1.5;
+  max-height: 190px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.trace-meta {
+  margin: 6px 0 0;
+  color: #6f809f;
+  font-size: 11px;
+}
+
+/* ---------- 设置弹窗 ---------- */
+.llm-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(4, 8, 14, .72);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.llm-modal[hidden] {
+  display: none;
+}
+
+.llm-dialog {
+  width: min(560px, 100%);
+  max-height: 88vh;
+  overflow: auto;
+  background: linear-gradient(180deg, #141d2b 0%, #0e1521 100%);
+  border: 1px solid rgba(120, 150, 190, .22);
+  border-radius: 16px;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, .6);
+  padding: 22px 24px 18px;
+  color: #d6e0ee;
+  font-size: 13.5px;
+}
+
+.llm-dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.llm-dialog h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: .3px;
+}
+
+.llm-x {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: #8ea0bd;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.llm-x:hover {
+  color: #fff;
+}
+
+.llm-note {
+  margin: 6px 0 16px;
+  color: #93a4bf;
+  font-size: 12.5px;
+  line-height: 1.7;
+  background: rgba(90, 170, 255, .06);
+  border-left: 2px solid rgba(90, 170, 255, .45);
+  border-radius: 0 8px 8px 0;
+  padding: 9px 12px;
+}
+
+.llm-note b {
+  color: #cfe4ff;
+}
+
+.llm-row {
+  display: grid;
+  grid-template-columns: 78px 1fr;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.llm-row > span {
+  color: #93a4bf;
+  font-size: 12.5px;
+}
+
+.llm-row input,
+.llm-row select {
+  width: 100%;
+  box-sizing: border-box;
+  background: rgba(255, 255, 255, .045);
+  border: 1px solid rgba(140, 160, 190, .25);
+  border-radius: 8px;
+  color: #e6eefc;
+  padding: 8px 10px;
+  font-size: 13px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  outline: none;
+  transition: border-color .16s, background .16s;
+}
+
+.llm-row input:focus,
+.llm-row select:focus {
+  border-color: rgba(90, 170, 255, .7);
+  background: rgba(90, 170, 255, .07);
+}
+
+.llm-keyline,
+.llm-warnline {
+  margin: 2px 0 10px 88px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  min-height: 16px;
+  color: #6f809f;
+}
+
+.llm-keyline.ok {
+  color: #45d69a;
+}
+
+.llm-keyline.bad,
+.llm-warnline.bad {
+  color: #ff8a8a;
+}
+
+.llm-warnline.ok {
+  color: #45d69a;
+}
+
+.llm-actions {
+  display: flex;
+  gap: 8px;
+  margin: 14px 0 10px 88px;
+  flex-wrap: wrap;
+}
+
+.llm-actions button {
+  appearance: none;
+  border: 1px solid rgba(140, 160, 190, .3);
+  background: rgba(255, 255, 255, .05);
+  color: #cfdcee;
+  border-radius: 9px;
+  padding: 8px 14px;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: all .16s;
+}
+
+.llm-actions button:hover {
+  border-color: rgba(90, 170, 255, .55);
+  color: #fff;
+}
+
+.llm-actions button.primary {
+  background: linear-gradient(180deg, #2f7fe0 0%, #2263bd 100%);
+  border-color: rgba(90, 170, 255, .8);
+  color: #fff;
+  font-weight: 600;
+}
+
+.llm-actions button.primary:hover {
+  filter: brightness(1.1);
+}
+
+.llm-actions button.ghost {
+  color: #93a4bf;
+}
+
+.llm-foot {
+  margin: 4px 0 0 88px;
+  color: #6f809f;
+  font-size: 11px;
+  line-height: 1.65;
+}
+
+/* ---------- 消息内的提示 ---------- */
+.llm-warn {
+  color: #ffb27a;
+}
+
+.llm-dim {
+  color: #8ea0bd;
+  font-size: 12.5px;
+}
+
+.composer.llm-busy input {
+  opacity: .55;
+}
+
+@media (max-width: 720px) {
+  .llm-row {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+
+  .llm-keyline,
+  .llm-warnline,
+  .llm-actions,
+  .llm-foot {
+    margin-left: 0;
+  }
+}

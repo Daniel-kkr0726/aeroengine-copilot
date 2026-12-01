@@ -1103,6 +1103,14 @@
 
   function ask(text) {
     if (!text) return;
+    // 统一入口：启用在线大模型时由 llm.js 接管，否则走本地规则引擎
+    const L = window.AERO_LLM;
+    if (L && L.handle(text)) return;
+    askLocal(text);
+  }
+
+  function askLocal(text) {
+    if (!text) return;
     addMsg('user', text.replace(/[<>&]/g, s => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[s])));
     const t = typing();
     const delay = 260 + Math.random() * 240;
@@ -1112,6 +1120,9 @@
       addMsg('bot', res.html, { calls: res.calls, cite: res.cite });
     }, delay);
   }
+
+  // 给 llm.js 兜底用：在线失败后把同一个问题交回本地规则引擎
+  window.AERO_LOCAL_ASK = askLocal;
 
   // ============================================================
   // 8. 基准测试

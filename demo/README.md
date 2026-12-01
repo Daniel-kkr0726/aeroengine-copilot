@@ -88,6 +88,15 @@ python -m http.server 8099
 - 所有数字从当前模型状态实时计算，回答与右上读数、曲线严格一致；
 - 故障链不是模板句：先改状态，再解释“为什么”。
 
+### 3.5 在线大模型（controller，12-01 新增）
+
+- 入口：右上角「⚙」或聊天标题栏齿轮；填 **服务商 / 接口地址 / 模型名 / API Key** 即可启用（存 `localStorage`，不上传）。
+- 大模型只做两件事：**选技能 + 讲人话**；所有数字仍由 `sim.js` 本地算（微秒级）。
+- 12 个技能：`get_engine_state` / `set_condition` / `adjust_condition` / `analyze_safety` / `run_simulation` / `highlight_part` / `set_cutaway` / `set_camera` / `inject_fault` / `start_tour` / `next_step` / `explain`。
+- 每条回答下面挂 **决策轨迹**：技能名、参数、耗时、返回体——这是「不是套壳」的物证。
+- 失败处理：401/402/429/超时/断网 → 提示原因并**自动回落离线规则引擎**，不卡住。
+- 不填 Key 时行为与 v0.3 完全一致（纯离线），断网也能演示。
+
 ---
 
 ## 4. 边界（建议原样写进答辩 PPT）
@@ -110,7 +119,12 @@ demo/
 ├─ assets/
 │  ├─ style.css            # 暗色仪表盘样式
 │  ├─ app.js               # 状态、图表、3D、问答、基准测试
+│  ├─ sim.js               # 仿真内核（0D 循环 + 代理 + 10 自由量，挂 window.AERO_SIM）
 │  ├─ surrogate.js         # 离线拟合的代理模型权重（自动生成）
+│  ├─ teaching_script.js   # 分步讲解的 5 段分镜（纯数据）
+│  ├─ teaching_ui.js       # 分步讲解播放器（高亮/相机/字幕/键盘）
+│  ├─ llm.js               # 在线大模型 controller：12 技能白名单 + tool_calls 循环 + 决策轨迹
+│  ├─ llm.css              # 设置窗 / 状态药丸 / 决策轨迹样式
 │  └─ CREDITS.md           # 开源素材/框架来源与许可登记（作品说明与视频片尾据此注明）
 ├─ tools/
 │  ├─ fit_surrogate.py     # 生成数据 + 拟合 + 导出 surrogate.js
@@ -135,7 +149,7 @@ python tools/fit_surrogate.py
 ## 7. 已知限制 / 下一步
 
 - 3D 为示意几何，叶片是参数化盒体，不是真实叶型；
-- 问答是单轮意图路由，多轮上下文只保留当前状态，不做长对话记忆；
+- 问答是单轮意图路由，多轮上下文只保留当前状态，不做长对话记忆（在线模式下保留最近 6 轮）；
 - 代理模型目前是多项式；下一步可换 MLP 并导出 ONNX（浏览器端仍可 <20 ms）；
 - 尚未做移动端适配（1280 以下会切单列，但 3D 交互体验一般）。
 
