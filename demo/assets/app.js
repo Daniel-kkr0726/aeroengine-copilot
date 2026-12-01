@@ -18,7 +18,8 @@
     fault: false,
     severity: 1.0,
     selected: null,
-    cut: 0.34
+    cut: 0.34,
+    explode: 0                // 爆炸视图 0—1（0 = 五个部件收拢在一起）
   };
 
   const PART_KEYS = ['fan', 'lpc', 'combustor', 'hpt', 'nozzle'];
@@ -178,10 +179,77 @@
   let partMeshes = [];
   let labels = {};
   let jet;
+  let nacelleMesh = null;     // 短舱：不在 5 个部件组里，爆炸/剖切时要单独处理
   let faultT = 0;
   let dragging = false, dragMoved = 0, lastX = 0, lastY = 0;
   let orbit = { theta: 0.95, phi: 1.24, r: 9.6, target: { x: 0.1, y: 0.05, z: 0 } };
   let autoSpin = 0;
+
+  // ============================================================
+  // 2.5 相机预设、爆炸视图、相机补间（B：分步讲解用）
+  // ============================================================
+
+  // 相机预设：theta/phi 是球坐标角度，r 是距离，target 是看向的点。
+  // 各部件是沿 X 轴躺着的，x 值取自 buildEngine 里的 partAnchors。
+  const CAM_PRESETS = {
+    overview:  { theta: 0.95, phi: 1.24, r: 9.6, target: { x: 0.10, y: 0.05, z: 0 } },
+    fan:       { theta: 1.30, phi: 1.34, r: 4.2, target: { x: -2.45, y: 0.50, z: 0 } },
+    lpc:       { theta: 1.20, phi: 1.30, r: 4.0, target: { x: -1.15, y: 0.45, z: 0 } },
+    combustor: { theta: 1.05, phi: 1.28, r: 3.6, target: { x: 0.20, y: 0.35, z: 0 } },
+    hpt:       { theta: 0.90, phi: 1.30, r: 3.8, target: { x: 1.15, y: 0.40, z: 0 } },
+    nozzle:    { theta: 0.75, phi: 1.34, r: 4.4, target: { x: 2.55, y: 0.40, z: 0 } }
+  };
+
+  // 爆炸视图：各部件沿 X 轴推开的比例（中心件不动，越靠外推得越远）
+  const EXPLODE_OFFSET = { fan: -0.95, lpc: -0.45, combustor: 0, hpt: 0.45, nozzle: 0.95 };
+
+  // 相机补间状态：只改 orbit 的四个参数，animate() 每帧照常算相机位置
+  const camTween = { active: false, t: 0, dur: 0.9, from: null, to: null };
+
+  const lerp = (a, b, k) => a + (b - a) * k;
+  const easeInOut = (k) => (k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2);
+
+  function flyTo(preset, ms = 900) {
+    if (!preset) return;
+    camTween.from = {
+      theta: orbit.theta, phi: orbit.phi, r: orbit.r,
+      target: { x: orbit.target.x, y: orbit.target.y, z: orbit.target.z }
+    };
+    camTween.to = {
+      theta: preset.theta, phi: preset.phi, r: preset.r,
+      target: { x: preset.target.x, y: preset.target.y, z: preset.target.z }
+    };
+    camTween.t = 0;
+    camTween.dur = Math.max(0.15, ms / 1000);
+    camTween.active = true;
+    autoSpin = 0;
+  }
+
+  // 每帧调用一次：把 orbit 从起点插值到终点
+  function applyCamTween(dt) {
+    if (!camTween.active) return;
+    camTween.t = Math.min(1, camTween.t + dt / camTween.dur);
+    const k = easeInOut(camTween.t);
+    orbit.theta = lerp(camTween.from.theta, camTween.to.theta, k);
+    orbit.phi = lerp(camTween.from.phi, camTween.to.phi, k);
+    orbit.r = lerp(camTween.from.r, camTween.to.r, k);
+    orbit.target.x = lerp(camTween.from.target.x, camTween.to.target.x, k);
+    orbit.target.y = lerp(camTween.from.target.y, camTween.to.target.y, k);
+    orbit.target.z = lerp(camTween.from.target.z, camTween.to.target.z, k);
+    if (camTween.t >= 1) camTween.active = false;
+  }
+
+  // 每帧调用一次：把 5 个部件沿 X 轴推开 / 收拢
+  function applyExplode() {
+    const k = state.explode || 0;
+    Object.keys(EXPLODE_OFFSET).forEach((key) => {
+      if (parts[key]) parts[key].position.x = EXPLODE_OFFSET[key] * k * 1.6;
+    });
+    // 短舱是半透明的外壳，炸开时要淡下去，否则看着像没动
+    if (nacelleMesh && nacelleMesh.material) {
+      nacelleMesh.material.opacity = 0.28 * (1 - 0.7 * k);
+    }
+  }
   const partAnchors = {};
 
   const PART_META = {
@@ -331,6 +399,7 @@
       [0.96, -3.05], [1.13, -2.75], [1.22, -2.1], [1.21, -1.1],
       [1.13, 0.1], [1.02, 1.1], [0.9, 1.95], [0.78, 2.6], [0.72, 3.05]
     ], nacelleMat, 80);
+    nacelleMesh = nacelle;      // 存到模块级变量，爆炸视图要调它的透明度
     engineRoot.add(nacelle);
 
     const nacelleEdges = new THREE.LineSegments(
@@ -666,6 +735,7 @@
     PART_KEYS.forEach((k) => {
       const el = labels[k];
       const anchor = partAnchors[k].clone();
+      anchor.x += (EXPLODE_OFFSET[k] || 0) * (state.explode || 0) * 1.6;  // 标签跟着部件一起炸开
       anchor.y += 0.55;
       v.copy(anchor).project(camera);
       const visible = v.z < 1 && Math.abs(v.x) < 1.15 && Math.abs(v.y) < 1.15;
@@ -732,6 +802,7 @@
       });
     }
 
+    applyExplode();
     updateLabels();
   }
 
@@ -743,10 +814,12 @@
 
     update3D(dt);
 
-    if (!dragging) {
+    if (!dragging && !camTween.active) {
       autoSpin += dt;
       if (autoSpin > 3) orbit.theta += dt * 0.05;
     }
+
+    applyCamTween(dt);
 
     const cp = Math.cos(orbit.phi), sp = Math.sin(orbit.phi);
     camera.position.set(
@@ -814,6 +887,41 @@
       return 'bird';
     }
     setState(presets[name]);
+    return name;
+  }
+
+  // 工况平滑过渡：滑杆、曲线、3D 一起"动过去"，而不是"啪"一下跳。
+  // 每帧只调 updateUI()，solve() 是微秒级，60fps 完全扛得住。
+  function animateTo(target, ms = 1000) {
+    const from = { n1: state.n1, h: state.h, ma: state.ma, t4: state.t4 };
+    const t0 = performance.now();
+    (function step() {
+      const k = Math.min(1, (performance.now() - t0) / ms);
+      const e = easeInOut(k);
+      state.n1 = lerp(from.n1, target.n1, e);
+      state.h = lerp(from.h, target.h, e);
+      state.ma = lerp(from.ma, target.ma, e);
+      state.t4 = lerp(from.t4, target.t4, e);
+      if (typeof target.fault === 'boolean') state.fault = target.fault;
+      $('n1').value = state.n1;
+      $('h').value = state.h;
+      $('ma').value = state.ma;
+      $('t4').value = state.t4;
+      updateUI();
+      if (k < 1) requestAnimationFrame(step);
+    })();
+  }
+
+  // 平滑版的 applyPreset：只用于 UI 上的一键切换，tools.js 仍可用瞬时的 applyPreset
+  function smoothPreset(name, ms = 1100) {
+    const presets = {
+      idle: { n1: 27, h: 0, ma: 0, t4: 1880, fault: false },
+      cruise: { n1: 82, h: 10668, ma: 0.78, t4: 1820, fault: false },
+      takeoff: { n1: 100, h: 0, ma: 0.25, t4: 1920, fault: false },
+      reset: { n1: 85, h: 0, ma: 0.25, t4: 1880, fault: false }
+    };
+    if (!presets[name]) return name;
+    animateTo(presets[name], ms);
     return name;
   }
 
@@ -1072,6 +1180,13 @@
       clipPlane.constant = 1.3 - 1.55 * state.cut;
     });
 
+    // 爆炸视图滑杆
+    if ($('explode')) {
+      $('explode').addEventListener('input', (e) => {
+        state.explode = Number(e.target.value);
+      });
+    }
+
     // 预设
     document.querySelectorAll('.presets button').forEach((b) => {
       b.addEventListener('click', () => {
@@ -1084,7 +1199,7 @@
           applyPreset('reset');
           addMsg('bot', '已复位到健康构型。', { calls: ['clear_fault()'] });
         } else {
-          applyPreset(name);
+          smoothPreset(name, 1100);
         }
       });
     });
@@ -1148,6 +1263,112 @@
       setTimeout(() => applyPreset('takeoff'), 400);
     }
   }
+
+  // ============================================================
+  // 9. 对外接口：给 tools.js（D 的白名单工具）调用
+  //    铁律：任何函数都不许抛异常，一律返回 { ok: true / false, ... }
+  // ============================================================
+  window.ENGINE_UI = {
+    // 1) 高亮部件；传 null 表示取消高亮；ms > 0 表示过一会儿自动取消
+    highlightPart(part, ms = 0) {
+      if (part === null || part === undefined) { clearHighlight(); return { ok: true }; }
+      if (PART_KEYS.indexOf(part) < 0) {
+        return { ok: false, error: 'unknown part: ' + part, allowed: PART_KEYS.slice() };
+      }
+      highlight(part);
+      if (ms > 0) {
+        setTimeout(() => { if (state.selected === part) clearHighlight(); }, ms);
+      }
+      return { ok: true, part };
+    },
+
+    // 2) 剖切开关 / 设置剖切位置（0 = 不剖，1 = 剖到最深）
+    setCutaway(on, plane) {
+      const value = on ? (typeof plane === 'number' ? clamp(plane, 0, 1) : 0.34) : 0;
+      state.cut = value;
+      if ($('cutaway')) $('cutaway').value = value;
+      if (clipPlane) clipPlane.constant = 1.3 - 1.55 * value;
+      return { ok: true, cut: value };
+    },
+
+    // 3) 相机预设
+    setCamera(preset, ms = 900) {
+      const p = CAM_PRESETS[preset];
+      if (!p) {
+        return { ok: false, error: 'unknown preset: ' + preset, allowed: Object.keys(CAM_PRESETS) };
+      }
+      flyTo(p, ms);
+      return { ok: true, preset };
+    },
+
+    // 4) 改工况：非法值不清空、不崩，一律限幅并如实告知
+    setCondition(args) {
+      const a = args || {};
+      const patch = {};
+      const clamped = [];
+      if (typeof a.n1 === 'number') {
+        patch.n1 = clamp(a.n1, 20, 100);
+        if (patch.n1 !== a.n1) clamped.push('N1 超出教学包线，已限幅到 ' + patch.n1.toFixed(1) + '%');
+      }
+      const alt = (typeof a.alt === 'number') ? a.alt : a.h;
+      if (typeof alt === 'number') {
+        patch.h = clamp(alt, 0, 11000);
+        if (patch.h !== alt) clamped.push('高度超出教学包线，已限幅到 ' + patch.h.toFixed(0) + ' m');
+      }
+      const mach = (typeof a.mach === 'number') ? a.mach : a.ma;
+      if (typeof mach === 'number') {
+        patch.ma = clamp(mach, 0, 0.85);
+        if (patch.ma !== mach) clamped.push('马赫数超出教学包线，已限幅到 ' + patch.ma.toFixed(2));
+      }
+      if (typeof a.t4 === 'number') {
+        patch.t4 = clamp(a.t4, 1600, 1950);
+        if (patch.t4 !== a.t4) clamped.push('T4 超出教学包线，已限幅到 ' + patch.t4.toFixed(0) + ' K');
+      }
+      if (!Object.keys(patch).length) return { ok: false, error: 'no valid parameter' };
+      setState(patch);
+      return {
+        ok: true,
+        state: { n1: state.n1, h: state.h, ma: state.ma, t4: state.t4 },
+        clamped
+      };
+    },
+
+    // 5) 取仿真结果（数字的唯一来源）
+    runSimulation(params) {
+      return params ? SIM.runSimulation(params) : solve(true);
+    },
+
+    // 6) 故障注入
+    injectFault(id, severity) {
+      if (id !== 'bird_strike') {
+        return { ok: false, error: 'unknown fault: ' + id, allowed: ['bird_strike'] };
+      }
+      applyPreset('bird');
+      state.severity = clamp(typeof severity === 'number' ? severity : 1, 0, 1);
+      updateUI();
+      return { ok: true, fault: 'bird_strike', severity: state.severity };
+    },
+
+    // 7) 分步讲解 / 8) 小测验：转交给 teaching_ui.js
+    startStep(i) {
+      const t = window.TEACH_UI;
+      return t ? t.start(i) : { ok: false, error: 'teaching_ui not loaded' };
+    },
+    nextStep() {
+      const t = window.TEACH_UI;
+      return t ? t.next() : { ok: false, error: 'teaching_ui not loaded' };
+    },
+    quiz(action, id) {
+      const t = window.TEACH_UI;
+      return t ? t.quiz(action, id) : { ok: false, error: 'teaching_ui not loaded' };
+    },
+
+    // 调试用：讲解脚本 / 联调时读当前状态
+    getState() { return Object.assign({}, state); },
+    getResult() { return solve(true); },
+    PARTS: PART_KEYS.slice(),
+    CAMERAS: Object.keys(CAM_PRESETS)
+  };
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', start);
