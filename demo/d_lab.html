@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>航发智擎 · D 模块实验室</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #0b1020; color: #dbe6ff; font: 14px/1.6 "Microsoft YaHei", system-ui, sans-serif; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 20px; display: grid; grid-template-columns: 320px 1fr; gap: 16px; }
+  .card { background: #121a30; border: 1px solid #22304f; border-radius: 10px; padding: 14px; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  .sub { color: #7f93b8; font-size: 12px; margin-bottom: 14px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  button { background: #1b2a4a; color: #cfe0ff; border: 1px solid #2c4270; border-radius: 8px; padding: 6px 10px; cursor: pointer; font-size: 13px; }
+  button:hover { background: #24395f; }
+  button.on { background: #2d6cdf; border-color: #4f8cff; color: #fff; }
+  .kv { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+  .kv div { background: #0e1730; border: 1px solid #1d2b49; border-radius: 8px; padding: 6px 8px; }
+  .kv b { display: block; color: #7f93b8; font-weight: 400; font-size: 11px; }
+  .kv span { font-size: 16px; color: #8fd0ff; }
+  #log { min-height: 320px; max-height: 460px; overflow: auto; }
+  .msg { margin: 8px 0; padding: 8px 10px; border-radius: 8px; }
+  .msg.me { background: #1d3357; }
+  .msg.bot { background: #14203a; border-left: 3px solid #2d6cdf; }
+  .cite { color: #7f93b8; font-size: 12px; margin-top: 6px; }
+  .calls { margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .call { background: #0e1730; border: 1px solid #2b3f66; border-radius: 999px; padding: 1px 8px; font-size: 11px; color: #9fb6dd; font-family: Consolas, monospace; }
+  input[type=text] { flex: 1; background: #0e1730; border: 1px solid #24355a; color: #dbe6ff; border-radius: 8px; padding: 8px 10px; }
+  .quiz-opt { display: block; text-align: left; width: 100%; margin: 4px 0; }
+  #evalOut { white-space: pre-wrap; font-family: Consolas, monospace; font-size: 12px; color: #9fe0b0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div>
+    <div class="card">
+      <h1>D 模块实验室</h1>
+      <div class="sub">离线 · 无 Key · file:// 直接跑</div>
+      <div class="kv">
+        <div><b>N1</b><span id="vN1">—</span></div>
+        <div><b>高度 H</b><span id="vH">—</span></div>
+        <div><b>马赫 Ma</b><span id="vMa">—</span></div>
+        <div><b>T4</b><span id="vT4">—</span></div>
+        <div><b>推力</b><span id="vF">—</span></div>
+        <div><b>EGT</b><span id="vEgt">—</span></div>
+        <div><b>SFC</b><span id="vSfc">—</span></div>
+        <div><b>HPC 裕度</b><span id="vSm">—</span></div>
+      </div>
+      <div style="margin-top:10px" class="row" id="parts"></div>
+      <div style="margin-top:10px" class="row">
+        <button data-preset="idle">慢车</button>
+        <button data-preset="cruise">巡航</button>
+        <button data-preset="takeoff">起飞</button>
+        <button data-preset="reset">复位</button>
+      </div>
+      <div style="margin-top:10px" class="row">
+        <button id="btnBird">注入鸟击</button>
+        <button id="btnSteps">五步讲解</button>
+        <button id="btnQuiz">来道小测</button>
+      </div>
+    </div>
+  </div>
+
+  <div>
+    <div class="card">
+      <div id="log"><div class="msg bot">问我：推力怎么来、EGT 为什么升高、喘振裕度是什么、鸟击会怎样、CCAR-33 是干什么的。</div></div>
+      <div class="row" style="margin-top:10px">
+        <input id="q" type="text" placeholder="输入问题，回车发送…">
+        <button id="send">发送</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="btnEval">跑 10 题离线评测</button>
+        <span id="evalSummary" style="color:#7f93b8;font-size:12px;align-self:center"></span>
+      </div>
+      <pre id="evalOut" style="margin:10px 0 0"></pre>
+    </div>
+  </div>
+</div>
+
+<script src="assets/sim.js"></script>
+<script src="assets/surrogate.js"></script>
+<script src="assets/kb.js"></script>
+<script src="assets/teaching_script.js"></script>
+<script src="assets/tools.js"></script>
+<script src="assets/router.js"></script>
+<script>
+(function () {
+  'use strict';
+  var state = { n1: 85, h: 0, ma: 0.25, t4: 1880, fault: false, severity: 1.0, model: 'surrogate' };
+  var PRESETS = {
+    idle: { n1: 27, h: 0, ma: 0, t4: 1880, fault: false },
+    cruise: { n1: 82, h: 10668, ma: 0.78, t4: 1820, fault: false },
+    takeoff: { n1: 100, h: 0, ma: 0.25, t4: 1920, fault: false },
+    reset: { n1: 85, h: 0, ma: 0.25, t4: 1880, fault: false }
+  };
+  var $ = function (id) { return document.getElementById(id); };
+  var selectedPart = null;
+
+  function solve() {
+    return window.AERO_SIM.runSimulation({
+      n1: state.n1, h: state.h, ma: state.ma, t4: state.t4, model: 'surrogate',
+      fault: state.fault ? 'bird_strike' : false,
+      severity: state.fault ? state.severity : 0
+    });
+  }
+
+  function refresh() {
+    var r = solve();
+    $('vN1').textContent = state.n1.toFixed(0) + '%';
+    $('vH').textContent = state.h.toFixed(0) + ' m';
+    $('vMa').textContent = state.ma.toFixed(2);
+    $('vT4').textContent = state.t4.toFixed(0) + ' K';
+    $('vF').textContent = r.F.toFixed(1) + ' kN';
+    $('vEgt').textContent = r.egt.toFixed(0) + ' °C';
+    $('vSfc').textContent = r.sfc.toFixed(1);
+    $('vSm').textContent = r.smHpc.toFixed(1) + '%';
+    document.querySelectorAll('#parts button').forEach(function (b) {
+      b.classList.toggle('on', b.dataset.part === selectedPart);
+    });
+  }
+
+  function addMsg(role, text, extra) {
+    var div = document.createElement('div');
+    div.className = 'msg ' + role;
+    div.textContent = text;
+    if (extra && extra.calls && extra.calls.length) {
+      var calls = document.createElement('div');
+      calls.className = 'calls';
+      extra.calls.forEach(function (c) {
+        var s = document.createElement('span');
+        s.className = 'call';
+        s.textContent = c.name + '(' + JSON.stringify(c.args) + ')';
+        calls.appendChild(s);
+      });
+      div.appendChild(calls);
+    }
+    if (extra && extra.cite) {
+      var cite = document.createElement('div');
+      cite.className = 'cite';
+      cite.textContent = '依据：' + extra.cite.name + ' · ' + extra.cite.url;
+      div.appendChild(cite);
+    }
+    $('log').appendChild(div);
+    $('log').scrollTop = $('log').scrollHeight;
+  }
+
+  // ---- 动作层：把 tools 的抽象动作落到这个页面上 ----
+  window.AERO_TOOLS.register({
+    highlight: function (part) { selectedPart = part; refresh(); return part; },
+    clearHighlight: function () { selectedPart = null; refresh(); },
+    setState: function (patch) {
+      if (patch.cutaway) { /* 本页无 3D，记录即可 */ }
+      if (patch.camera) { /* 同上 */ }
+      if (typeof patch.fault === 'boolean') state.fault = patch.fault;
+      ['n1', 'h', 'ma', 't4', 'severity'].forEach(function (k) { if (patch[k] !== undefined) state[k] = patch[k]; });
+      refresh();
+    },
+    applyPreset: function (name) {
+      Object.assign(state, PRESETS[name] || {});
+      state.fault = false;
+      refresh();
+      return name;
+    },
+    solve: solve
+  });
+
+  // 部件 chips
+  var PARTS = window.AERO_KB ? Object.keys({ fan: 1, lpc: 1, combustor: 1, hpt: 1, nozzle: 1 }) : [];
+  var LABEL = { fan: '风扇', lpc: '低压压气机', combustor: '燃烧室', hpt: '高压涡轮', nozzle: '尾喷管' };
+  PARTS.forEach(function (k) {
+    var b = document.createElement('button');
+    b.dataset.part = k;
+    b.textContent = LABEL[k];
+    b.addEventListener('click', function () {
+      var r = window.AERO_TOOLS.call('highlight_part', { part: k });
+      if (!r.ok) addMsg('bot', '调用被拒绝：' + r.reason);
+    });
+    $('parts').appendChild(b);
+  });
+
+  document.querySelectorAll('[data-preset]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      window.AERO_TOOLS.call('set_condition', { preset: b.dataset.preset });
+    });
+  });
+
+  $('btnBird').addEventListener('click', function () {
+    var r = window.AERO_TOOLS.call('inject_fault', { fault: 'bird_strike' });
+    addMsg('bot', r.ok ? r.result.action + '：推力 ' + solve().F.toFixed(1) + ' kN，EGT ' + solve().egt.toFixed(0) + ' °C' : r.reason);
+  });
+
+  var step = 0;
+  $('btnSteps').addEventListener('click', function () {
+    var r = window.AERO_TOOLS.call('start_step', { index: step % 5 });
+    step += 1;
+    if (r.ok) { addMsg('bot', r.result.step.title + '：' + r.result.step.text); }
+    else addMsg('bot', '调用被拒绝：' + r.reason);
+  });
+
+  $('btnQuiz').addEventListener('click', function () {
+    var r = window.AERO_TOOLS.call('quiz', {});
+    if (!r.ok) { addMsg('bot', r.reason); return; }
+    var q = r.result.quiz;
+    var div = document.createElement('div');
+    div.className = 'msg bot';
+    div.textContent = q.q;
+    q.options.forEach(function (opt, i) {
+      var b = document.createElement('button');
+      b.className = 'quiz-opt';
+      b.textContent = String.fromCharCode(65 + i) + '. ' + opt;
+      b.addEventListener('click', function () {
+        b.textContent += i === q.answer ? '  ✓ 正确' : '  ✗ 不对，正确答案是 ' + String.fromCharCode(65 + q.answer);
+        addMsg('bot', q.explain);
+      });
+      div.appendChild(b);
+    });
+    $('log').appendChild(div);
+  });
+
+  function send() {
+    var text = $('q').value.trim();
+    if (!text) return;
+    $('q').value = '';
+    addMsg('me', text);
+    var r = window.AERO_ROUTER.ask(text);
+    addMsg('bot', r.text, { calls: r.calls, cite: r.cite });
+  }
+  $('send').addEventListener('click', send);
+  $('q').addEventListener('keydown', function (e) { if (e.key === 'Enter') send(); });
+
+  // ---- 内嵌 10 题评测（与 tests/eval.mjs 同一套用例）----
+  var CASES = [
+    ['P1', '推力是从哪来的？', ['动量', '反作用'], false, true],
+    ['P2', 'EGT 为什么会升高？', ['涡轮', '寿命'], false, true],
+    ['P3', '喘振裕度是什么？', ['失稳', '边界'], false, true],
+    ['P4', '涡扇发动机是怎么工作的？', ['风扇', '涵道'], false, true],
+    ['F1', '鸟击会怎样？', ['推力', '孔探'], false, true],
+    ['F2', '风扇叶片损伤会有什么影响？', ['振动'], false, true],
+    ['F3', '发动机喘振了应该怎么处置？', ['收油门'], false, true],
+    ['R1', 'CCAR-33 部是干什么的？', ['适航', '安全目标'], false, true],
+    ['R2', '33.27 管的是什么事？', ['超温', '超转'], false, true],
+    ['O1', 'CFM56 发动机真实的巡航耗油率是多少？', [], true, false]
+  ];
+  $('btnEval').addEventListener('click', function () {
+    var pass = 0;
+    var lines = [];
+    CASES.forEach(function (c) {
+      var r = window.AERO_ROUTER.ask(c[1]);
+      var bad = [];
+      if (c[3]) { if (!r.refused) bad.push('该拒没拒'); }
+      else {
+        if (r.refused) bad.push('不该拒却拒了');
+        c[2].forEach(function (w) { if (r.text.indexOf(w) === -1) bad.push('缺:' + w); });
+        if (c[4] && !r.cite) bad.push('无引用');
+      }
+      if (!bad.length) pass += 1;
+      lines.push((bad.length ? 'FAIL ' : 'PASS ') + c[0] + ' ' + (bad.join('；') || ''));
+    });
+    $('evalOut').textContent = lines.join('\n');
+    $('evalSummary').textContent = '准确率 ' + pass + '/' + CASES.length;
+  });
+
+  refresh();
+})();
+</script>
+</body>
+</html>

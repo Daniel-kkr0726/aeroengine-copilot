@@ -14,6 +14,7 @@
 
   const state = {
     n1: 85, h: 0, ma: 0.25, t4: 1880,
+    deltaISA: 0, bprScale: 1.0, etaFan: 1.0, etaComp: 1.0, etaTurb: 1.0,
     model: 'surrogate',       // 'surrogate' | 'cycle'
     fault: false,
     severity: 1.0,
@@ -32,6 +33,11 @@
       h: state.h,
       ma: state.ma,
       t4: state.t4,
+      deltaISA: state.deltaISA,
+      bprScale: state.bprScale,
+      etaFan: state.etaFan,
+      etaComp: state.etaComp,
+      etaTurb: state.etaTurb,
       model: state.model,
       fault: withFault && state.fault ? 'bird_strike' : false,
       severity: withFault && state.fault ? state.severity : 0
@@ -1115,8 +1121,16 @@
     const t = typing();
     const delay = 260 + Math.random() * 240;
     setTimeout(() => {
-      const res = answerFor(text);
       t.remove();
+      if (window.AERO_ROUTER && window.AERO_TOOLS) {
+        const r = window.AERO_ROUTER.ask(text);
+        addMsg('bot', String(r.text).replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c])), {
+          calls: (r.calls || []).map((c) => c.name + '(' + JSON.stringify(c.args) + ')'),
+          cite: r.cite ? r.cite.name : ''
+        });
+        return;
+      }
+      const res = answerFor(text);
       addMsg('bot', res.html, { calls: res.calls, cite: res.cite });
     }, delay);
   }
@@ -1254,6 +1268,8 @@
       document.body.classList.add('static');
     }
     bindUI();
+    registerTools();
+    buildScriptShim();
     init3D();          // 需要先有 surrogate/cycle，再建场景
     updateUI();
 
@@ -1264,6 +1280,10 @@
 
     // 初始状态：巡航
     setState({ n1: 82, h: 10668, ma: 0.78, t4: 1820 });
+
+    if (new URLSearchParams(location.search).has('apitest')) {
+      setTimeout(runApiSelfTest, 1600);
+    }
 
     // 深链接：演示时可直接打开某个状态
     if (location.hash === '#bird') {
@@ -1307,12 +1327,15 @@
 
     // 3) 相机预设
     setCamera(preset, ms = 900) {
-      const p = CAM_PRESETS[preset];
+      const ALIAS = { core: 'combustor', bottom: 'overview', compressor: 'lpc', cutaway: 'overview' };
+      const key = ALIAS[preset] || preset;
+      const p = CAM_PRESETS[key];
       if (!p) {
-        return { ok: false, error: 'unknown preset: ' + preset, allowed: Object.keys(CAM_PRESETS) };
+        return { ok: false, error: 'unknown preset: ' + preset, allowed: Object.keys(CAM_PRESETS).concat(Object.keys(ALIAS)) };
       }
       flyTo(p, ms);
-      return { ok: true, preset };
+      if (preset === 'cutaway') this.setCutaway(true, 0.55);
+      return { ok: true, preset: key, requested: preset };
     },
 
     // 4) 改工况：非法值不清空、不崩，一律限幅并如实告知
@@ -1320,6 +1343,17 @@
       const a = args || {};
       const patch = {};
       const clamped = [];
+      const EXTRA = {
+        deltaISA: [-20, 30, 'ΔISA', ' °C'], bprScale: [0.6, 1.5, '涵道比倍率', '×'],
+        etaFan: [0.75, 1.05, '风扇效率', '×'], etaComp: [0.75, 1.05, '压气机效率', '×'],
+        etaTurb: [0.75, 1.05, '涡轮效率', '×']
+      };
+      Object.keys(EXTRA).forEach((k) => {
+        if (typeof a[k] !== 'number') return;
+        const lim = EXTRA[k];
+        patch[k] = clamp(a[k], lim[0], lim[1]);
+        if (patch[k] !== a[k]) clamped.push(lim[2] + '超出教学包线，已限幅到 ' + patch[k].toFixed(2) + lim[3]);
+      });
       if (typeof a.n1 === 'number') {
         patch.n1 = clamp(a.n1, 20, 100);
         if (patch.n1 !== a.n1) clamped.push('N1 超出教学包线，已限幅到 ' + patch.n1.toFixed(1) + '%');
@@ -1347,6 +1381,27 @@
       };
     },
 
+    // 4.5) 相对增量（“马力大一点”“稍微热一点”）
+    adjustEngine(deltas) {
+      const base = this.getState();
+      const sim = SIM.adjustAndSimulate(base, deltas || {}, { model: state.model });
+      if (!sim || sim.ok === false) return { ok: false, error: (sim && sim.error) || 'adjust failed' };
+      const after = sim.after.inputs;
+      this.setCondition({
+        n1: after.n1, h: after.h, ma: after.ma, t4: after.t4,
+        deltaISA: after.deltaISA, bprScale: after.bprScale,
+        etaFan: after.etaFan, etaComp: after.etaComp, etaTurb: after.etaTurb
+      });
+      return { ok: true, before: sim.before, after: sim.after, diff: sim.diff };
+    },
+
+    // 4.6) 灵敏度与安全余量
+    analyzeSensitivity(param, step) {
+      const sim = SIM.analyzeSensitivity(this.getState(), param, step, { model: state.model });
+      if (!sim || sim.ok === false) return { ok: false, error: (sim && sim.error) || 'sensitivity failed' };
+      return Object.assign({ ok: true }, sim);
+    },
+
     // 5) 取仿真结果（数字的唯一来源）
     runSimulation(params) {
       return params ? SIM.runSimulation(params) : solve(true);
@@ -1354,9 +1409,10 @@
 
     // 6) 故障注入
     injectFault(id, severity) {
-      if (id !== 'bird_strike') {
-        return { ok: false, error: 'unknown fault: ' + id, allowed: ['bird_strike'] };
+      if (id !== 'bird_strike' && id !== 'fan_damage') {
+        return { ok: false, error: 'unknown fault: ' + id, allowed: ['bird_strike', 'fan_damage'] };
       }
+      state.faultId = id;
       applyPreset('bird');
       state.severity = clamp(typeof severity === 'number' ? severity : 1, 0, 1);
       updateUI();
@@ -1383,6 +1439,74 @@
     PARTS: PART_KEYS.slice(),
     CAMERAS: Object.keys(CAM_PRESETS)
   };
+
+  // ============================================================
+  // 9.5 D 模块接线：白名单工具 + 分镜兼容层 + ?apitest 自检
+  // ============================================================
+  function registerTools() {
+    if (!window.AERO_TOOLS) return;
+    window.AERO_TOOLS.register({
+      highlight: highlight,
+      clearHighlight: clearHighlight,
+      setState: (patch) => setState(patch),
+      applyPreset: (name) => applyPreset(name),
+      solve: () => solve(true),
+      setCamera: (preset) => window.ENGINE_UI.setCamera(preset),
+      getState: () => Object.assign({}, state),
+      adjustEngine: (deltas) => window.ENGINE_UI.adjustEngine(deltas),
+      analyzeSensitivity: (param, step) => window.ENGINE_UI.analyzeSensitivity(param, step),
+      navigate: (kind, payload) => { if (kind === 'step' && window.ENGINE_UI) window.ENGINE_UI.startStep(payload.index); }
+    });
+  }
+
+  // teaching_ui.js 用 window.TEACHING_SCRIPT；D 的工具用 window.AERO_SCRIPT
+  function buildScriptShim() {
+    if (window.AERO_SCRIPT || !Array.isArray(window.TEACHING_SCRIPT)) return;
+    window.AERO_SCRIPT = {
+      steps: window.TEACHING_SCRIPT.map((s, i) => ({
+        index: i, part: s.part, title: s.title || ('第 ' + (i + 1) + ' 步'),
+        camera: s.camera, text: (s.lines || []).join('')
+      })),
+      count: window.TEACHING_SCRIPT.length
+    };
+  }
+
+  function runApiSelfTest() {
+    const cases = [
+      ['highlightPart fan', () => ENGINE_UI.highlightPart('fan'), true],
+      ['setCutaway true 0.34', () => ENGINE_UI.setCutaway(true, 0.34), true],
+      ['setCamera combustor', () => ENGINE_UI.setCamera('combustor'), true],
+      ['setCamera core alias', () => ENGINE_UI.setCamera('core'), true],
+      ['setCondition n1=90', () => ENGINE_UI.setCondition({ n1: 90 }), true],
+      ['setCondition n1=999 clamp', () => ENGINE_UI.setCondition({ n1: 999 }), true],
+      ['setCondition bprScale=1.3', () => ENGINE_UI.setCondition({ bprScale: 1.3 }), true],
+      ['adjustEngine deltaN1=5', () => ENGINE_UI.adjustEngine({ deltaN1: 5 }), true],
+      ['analyzeSensitivity n1', () => ENGINE_UI.analyzeSensitivity('n1', 5), true],
+      ['runSimulation', () => ENGINE_UI.runSimulation(), true],
+      ['injectFault bird_strike', () => ENGINE_UI.injectFault('bird_strike', 1), true],
+      ['getState raw', () => { const st = ENGINE_UI.getState(); return { ok: typeof st.n1 === 'number' }; }, true],
+      ['getResult raw', () => { const r = ENGINE_UI.getResult(); return { ok: typeof r.F === 'number' }; }, true],
+      ['setCamera bogus', () => ENGINE_UI.setCamera('nope'), false],
+      ['highlightPart wing', () => ENGINE_UI.highlightPart('wing'), false],
+      ['setCondition empty', () => ENGINE_UI.setCondition({}), false],
+      ['ask 高温', () => { const r = window.AERO_ROUTER.ask('夏天高温起飞会怎样'); return { ok: r.intent === 'kb:hot_day_isa', intent: r.intent }; }, true]
+    ];
+    const rows = [];
+    let pass = 0;
+    cases.forEach((c) => {
+      let r;
+      try { r = c[1](); } catch (e) { r = { ok: 'THREW', reason: String(e) }; }
+      const good = r && r.ok === c[2];
+      if (good) pass += 1;
+      rows.push({ label: c[0], expect: c[2], got: r && r.ok, pass: good, resp: r });
+    });
+    const pre = document.createElement('pre');
+    pre.id = 'apiout';
+    pre.style.cssText = 'position:fixed;left:0;top:0;z-index:9999;background:#fff;color:#000;font-size:10px;max-height:45%;overflow:auto';
+    pre.textContent = JSON.stringify({ pass, total: cases.length, rows }, null, 1);
+    document.body.appendChild(pre);
+    document.title = 'ENGINE_UI ' + pass + '/' + cases.length;
+  }
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', start);
