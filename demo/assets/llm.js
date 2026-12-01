@@ -829,7 +829,7 @@
         var b = document.createElement('button');
         b.type = 'button';
         b.textContent = t;
-        b.addEventListener('click', function () { send(t); });
+        b.addEventListener('click', function () { demoAsk(t); });
         box.appendChild(b);
       });
       quick.parentNode.insertBefore(box, quick.nextSibling);
@@ -842,6 +842,15 @@
   function send(text) {
     if (window.AERO_LLM.handle(text)) return;
     if (typeof window.AERO_LOCAL_ASK === 'function') window.AERO_LOCAL_ASK(text);
+  }
+
+  // 「一句话指挥发动机」示范按钮：没配 Key 时不要掉进离线兜底的那句"超出知识库"，
+  // 而是直接把设置窗打开，让观众知道这个能力需要什么。
+  function demoAsk(text) {
+    if (isOnline()) { send(text); return; }
+    openModal();
+    popBot('这句话要交给<b>在线大模型</b>来理解——它会自己拆成"调 N1 → 重算推力/EGT → 检查裕度 → 讲结果"几步。' +
+      '<br><span class="llm-dim">在弹窗里填一个 Key（或用本地代理）就能试；不填也不影响离线演示。</span>');
   }
 
   // ============================ 导出 ============================
