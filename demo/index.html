@@ -44,6 +44,10 @@
           <span>剖切</span>
           <input id="cutaway" type="range" min="0" max="1" step="0.01" value="0.34">
         </label>
+        <label class="cutaway">
+          <span>爆炸</span>
+          <input id="explode" type="range" min="0" max="1" step="0.01" value="0">
+        </label>
         <div class="hint">拖拽旋转 · 滚轮缩放 · 点击部件查看说明</div>
       </div>
 
@@ -55,6 +59,21 @@
       </div>
 
       <div class="stage-loading" id="stageLoading">正在构建发动机模型…</div>
+
+      <!-- 分步讲解：字幕 + 控制条（B 负责，由 assets/teaching_ui.js 驱动） -->
+      <div class="teach-sub" id="teachSub" hidden>
+        <h4 id="teachTitle"></h4>
+        <p id="teachText"></p>
+        <div class="teach-progress"><i id="teachProg"></i></div>
+      </div>
+
+      <div class="teach-bar" id="teachBar">
+        <button id="teachStart" class="primary">▶ 开始讲解</button>
+        <button id="teachPrev" disabled>上一步</button>
+        <button id="teachNext" disabled>下一步</button>
+        <button id="teachExit" disabled>退出</button>
+        <span class="teach-step" id="teachStep"></span>
+      </div>
     </div>
 
     <div class="charts">
@@ -161,6 +180,8 @@
 <script src="vendor/three.min.js"></script>
 <script src="assets/surrogate.js"></script>
 <script src="assets/sim.js"></script>
+<script src="assets/teaching_script.js"></script>
 <script src="assets/app.js"></script>
+<script src="assets/teaching_ui.js"></script>
 </body>
 </html>
