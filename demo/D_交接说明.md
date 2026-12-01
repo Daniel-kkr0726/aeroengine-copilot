@@ -1,6 +1,7 @@
 # D 模块交接说明（知识库 / 工具调用 / 离线路由）
 
-> 对应《03_团队分工》任务包 4：`tools.js` + `teaching_script.js` + `kb.js` + 离线意图路由 + 10 题评测（+ 可选 `llm_proxy.py`）。
+> 对应《03_团队分工》任务包 4：`tools.js` + `kb.js` + 离线意图路由 + 10 题评测（+ 可选 `llm_proxy.py`）。
+> **分工变更（与 main 同步后）**：分步讲解分镜由教学线维护（`assets/teaching_script.js` 的 `window.TEACHING_SCRIPT`），D 只在 `app.js` 里派生 `AERO_SCRIPT` 兼容层供工具层读取；本文件不再由 D 维护分镜文案。
 > 状态：**已完成并验证**（Node + 真实浏览器都跑过），可直接并入 `demo/`。
 
 ---
@@ -9,12 +10,14 @@
 
 | 文件 | 作用 | 谁用 |
 |---|---|---|
-| `assets/tools.js` | 9 类白名单工具 + 严格校验器 + 调用日志 | 前端 / 路由 / 评测 |
-| `assets/teaching_script.js` | 5 部件分步讲解分镜（相机 + 高亮 + 文案） | 前端的「开始讲解」 |
+| `assets/tools.js` | **12 个**白名单工具 + 严格校验器 + 调用日志（含 adjust/analyze） | 前端 / 路由 / 评测 |
+| `assets/teaching_script.js` | **归教学线**（`window.TEACHING_SCRIPT`，5 站分镜）；D 在 `app.js` 派生 `AERO_SCRIPT` 兼容层 | 前端的「开始讲解」/ D 的 `start_step` |
 | `assets/kb.js` | 27 条教学语料（带出处，含 ΔISA / 涵道比 / 效率衰减）+ 4 道小测验 | 问答 / 讲解 / 答辩 |
 | `assets/router.js` | **离线意图路由**（断网保底，不依赖任何 API） | 问答入口 |
 | `tools/llm_proxy.py` | 在线模式本地代理（DeepSeek/Qwen，3 秒回落） | 可选，在线演示 |
-| `tests/eval.mjs` | 10 题测试集 + 非法参数回归 | 每天跑一次 |
+| `tests/eval.mjs` | 10 题测试集 + 非法参数回归，输出准确率 / 引用命中率 / 拒答率 | 每天跑一次 |
+| `tests/chain_test.mjs` | 在线两工具链联调（需本机 OpenAI 兼容桥） | 验证 tool_calls |
+| `tests/评测记录.md` | 评测结果与复现方法 | 答辩引用 |
 | `d_lab.html` | 独立演示页（不碰 B 的 app.js，双击就能看） | 自测 / 给评委看逻辑 |
 
 **零依赖**：没有 npm 包、没有 CDN、没有 ES Module，`file://` 双击可用。
