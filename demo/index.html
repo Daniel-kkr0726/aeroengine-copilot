@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>航发智擎 · 涡扇发动机设计分析演示</title>
+<title>航发智擎 · 涡扇发动机交互式教学演示</title>
 <link rel="stylesheet" href="assets/style.css">
 <link rel="stylesheet" href="assets/llm.css">
 </head>
@@ -16,13 +16,13 @@
     </div>
     <div class="brand-text">
       <h1>航发智擎 <span>AeroEngine Copilot</span></h1>
-      <p>AI 代理模型驱动的涡扇发动机设计分析 · 交互演示</p>
+      <p>AI 代理模型驱动的涡扇发动机教学演示</p>
     </div>
   </div>
   <div class="topbar-right">
     <span class="pill pill-track">赛道一 · 智汇创想</span>
     <span class="pill pill-live"><i></i>本地运行 · 无外部 API</span>
-    <span class="pill pill-ghost">v0.3 demo</span>
+    <span class="pill pill-ghost">v0.4 教学版</span>
   </div>
 </header>
 
@@ -41,15 +41,28 @@
       <div id="viewport"></div>
 
       <div class="stage-foot">
-        <label class="cutaway">
-          <span>剖切</span>
-          <input id="cutaway" type="range" min="0" max="1" step="0.01" value="0.34">
-        </label>
-        <label class="cutaway">
-          <span>爆炸</span>
-          <input id="explode" type="range" min="0" max="1" step="0.01" value="0">
-        </label>
-        <div class="hint">拖拽旋转 · 滚轮缩放 · 点击部件查看说明</div>
+        <div class="foot-tools">
+          <label class="cutaway">
+            <span>剖切</span>
+            <input id="cutaway" type="range" min="0" max="1" step="0.01" value="0.34">
+          </label>
+          <label class="cutaway">
+            <span>爆炸</span>
+            <input id="explode" type="range" min="0" max="1" step="0.01" value="0">
+          </label>
+          <label class="cutaway flow-toggle">
+            <input id="flowOn" type="checkbox" checked>
+            <span>气流</span>
+          </label>
+          <button id="camHome" class="foot-btn" type="button" title="回到整机全景（快捷键 R）">⤢ 归位</button>
+        </div>
+        <div class="foot-side">
+          <div class="temp-legend" id="tempLegend">
+            <span>300°C</span><i></i><span>650°C</span><i></i><span>1000°C</span>
+            <em>示意图，非实测温度场</em>
+          </div>
+          <div class="hint">拖拽旋转 · 滚轮缩放 · 点击部件 · 双击归位</div>
+        </div>
       </div>
 
       <div class="part-card" id="partCard" hidden>
@@ -61,6 +74,16 @@
 
       <div class="stage-loading" id="stageLoading">正在构建发动机模型…</div>
 
+      <!-- 状态播报窗（B5）：C/D 调 window.AERO_NARRATOR.render() 往里填，本文件不写内容 -->
+      <div class="narrator" id="narrator" hidden>
+        <div class="narrator-head">
+          <span class="narrator-title">此刻的发动机</span>
+          <button id="narratorAsk" type="button">让 AI 讲一下</button>
+          <button id="narratorClose" type="button" aria-label="收起">×</button>
+        </div>
+        <div class="narrator-body" id="narratorBody"><span class="muted">（等待状态…）</span></div>
+        <div class="narrator-foot" id="narratorSrc">本地讲解 · 数字来自仿真</div>
+      </div>
       <!-- 分步讲解：字幕 + 控制条（B 负责，由 assets/teaching_ui.js 驱动） -->
       <div class="teach-sub" id="teachSub" hidden>
         <h4 id="teachTitle"></h4>
@@ -181,12 +204,15 @@
 <script src="vendor/three.min.js"></script>
 <script src="assets/surrogate.js"></script>
 <script src="assets/sim.js"></script>
+<script src="assets/airflow.js"></script>
 <script src="assets/kb.js"></script>
 <script src="assets/teaching_script.js"></script>
 <script src="assets/tools.js"></script>
 <script src="assets/router.js"></script>
 <script src="assets/app.js"></script>
 <script src="assets/teaching_ui.js"></script>
+<script src="assets/md.js"></script>
+<script src="assets/narrator.js"></script>
 <script src="assets/llm.js"></script>
 </body>
 </html>

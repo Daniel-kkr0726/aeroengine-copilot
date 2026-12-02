@@ -43,7 +43,15 @@
   var PART_ALIAS = {
     fan: '风扇', lpc: '低压压气机', combustor: '燃烧室', hpt: '高压涡轮', nozzle: '喷管'
   };
-  var CAMERA_LIST = ['overview', 'fan', 'core', 'nozzle', 'bottom'];
+  // 机位白名单：以 app.js 的 CAM_PRESETS 为准，不在这里另写一份（见 11 §8 已知问题 1）
+  var CAMERA_LIST = ['overview', 'fan', 'lpc', 'combustor', 'hpt', 'nozzle'];
+  function cameraList() {
+    var ui = window.ENGINE_UI;
+    if (ui && Array.isArray(ui.CAMERAS) && ui.CAMERAS.length) {
+      CAMERA_LIST = ui.CAMERAS.slice();
+    }
+    return CAMERA_LIST;
+  }
 
   // ============================ 工具函数 ============================
   function $(id) { return document.getElementById(id); }
@@ -242,7 +250,7 @@
       var UI = window.ENGINE_UI;
       if (!UI) return { ok: false, error: 'ENGINE_UI 未加载' };
       var p = String(a.preset || 'overview');
-      if (CAMERA_LIST.indexOf(p) < 0) return { ok: false, error: '未知机位', allowed: CAMERA_LIST };
+      if (cameraList().indexOf(p) < 0) return { ok: false, error: '未知机位', allowed: cameraList() };
       return UI.setCamera(p, 900);
     },
 
@@ -324,7 +332,7 @@
       plane: num('剖切深度 0—1，默认 0.34')
     }),
     fn('set_camera', '切换观察机位。', {
-      preset: str('机位', CAMERA_LIST)
+      preset: str('机位', cameraList())
     }),
     fn('inject_fault', '注入鸟击故障，演示故障链与性能衰退。', {
       severity: num('严重度 0—1，1 为严重')
@@ -600,6 +608,10 @@
 
   // 把模型输出里的数字做轻量美化（{F} 这类占位符不处理，纯样式）
   function renderRich(text) {
+    // B3：交给手写的 md.js 处理（粗体/列表/代码/落单星号），再顺带做数字美化
+    if (window.AERO_MD && typeof window.AERO_MD.toHtml === 'function') {
+      return window.AERO_MD.toHtml(text, { numbers: true });
+    }
     return esc(text)
       .replace(/\n/g, '<br>')
       .replace(/(\d+(?:\.\d+)?)\s*(kN|°C|%|kg\/\(kN·h\))/g, '<span class="num">$1 $2</span>');
