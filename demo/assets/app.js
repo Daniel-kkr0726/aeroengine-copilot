@@ -1034,6 +1034,8 @@
 
     applyTempColors(r);
     if (window.AERO_FLOW) window.AERO_FLOW.update(dt, state, r);
+    // 声音（内部 90 ms 节流，跟着工况与相机距离实时变）
+    if (window.AERO_SOUND) window.AERO_SOUND.update(state, r, { dist: orbit.r });
 
     applyExplode();
     updateLabels();
@@ -1545,6 +1547,14 @@
         if (window.AERO_FLOW && typeof window.AERO_FLOW.setEnabled === 'function') {
           window.AERO_FLOW.setEnabled(e.target.checked);
         }
+      });
+    }
+
+    // 发动机声音开关（默认关；必须由这次点击触发 AudioContext.resume）
+    if ($('soundOn') && window.AERO_SOUND) {
+      $('soundOn').checked = window.AERO_SOUND.isEnabled();
+      $('soundOn').addEventListener('change', (e) => {
+        window.AERO_SOUND.setEnabled(e.target.checked);
       });
     }
 
