@@ -17,10 +17,10 @@
 (function () {
   'use strict';
 
-  var CORE_PATHS = 8;         // 核心流管道（条数少了但更粗，读起来像"气带"而不是"细线"）
-  var BYPASS_PATHS = 12;      // 外涵管道
+  var CORE_PATHS = 16;        // 核心流：细而多，叠起来才像"气流束"
+  var BYPASS_PATHS = 24;      // 外涵：更细更密
   var SAMPLES = 48;           // 每条路径的采样点数（贴图与粒子都用它）
-  var DOTS = 140;             // 发光粒子数
+  var DOTS = 210;             // 发光粒子数
 
   var X0 = -2.78;             // 进气口（略缩进机匣内，避免流线戳到唇口外）
   var X1 = 3.12;              // 尾喷口
@@ -157,10 +157,10 @@
     for (var i = 0; i < CORE_PATHS; i += 1) {
       var pc = buildPath(true, 0.30 + rnd() * 0.18, rnd() * Math.PI * 2, (rnd() - 0.5) * 1.1);
       paths.push(pc);
-      var m1 = buildTube(pc, 0.042, 0.30);     // 主气带
+      var m1 = buildTube(pc, 0.026, 0.26);     // 主气带（细）
       tubes.push(m1);
       group.add(m1);
-      var halo1 = buildTube(pc, 0.090, 0.05);  // 外层光晕，模拟 bloom
+      var halo1 = buildTube(pc, 0.055, 0.045); // 外层光晕，模拟 bloom
       tubes.push(halo1);
       group.add(halo1);
     }
@@ -169,12 +169,10 @@
     for (var j = 0; j < BYPASS_PATHS; j += 1) {
       var pb = buildPath(false, 0.60 + rnd() * 0.18, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.9);
       paths.push(pb);
-      var m2 = buildTube(pb, 0.024, 0.16);
+      var m2 = buildTube(pb, 0.014, 0.15);
       tubes.push(m2);
       group.add(m2);
-      var halo2 = buildTube(pb, 0.058, 0.03);
-      tubes.push(halo2);
-      group.add(halo2);
+
     }
 
     // 光点
@@ -201,7 +199,7 @@
 
     dotMat = new THREE.PointsMaterial({
       map: tex,
-      size: 0.16,
+      size: 0.12,
       sizeAttenuation: true,
       vertexColors: true,
       transparent: true,
