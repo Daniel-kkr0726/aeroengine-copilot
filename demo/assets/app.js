@@ -635,17 +635,32 @@
     const lpc = groupFor('lpc');
     partAnchors.lpc = new THREE.Vector3(-1.15, 0.78, 0);
     const lpcMat = makeMat(0x9db3d3, { metalness: 0.86, roughness: 0.32 });
-    const lpcCase = cylinder(0.56, 0.5, 1.5, makeMat(0x6b7f9e, { metalness: 0.9, roughness: 0.4 }), 48);
-    lpcCase.position.x = -1.25;
-    lpcCase.geometry = new THREE.CylinderGeometry(0.56, 0.5, 1.5, 48, 1, true);
+    // 机匣沿 X 从 r0 收到 r1（进气侧粗、排气侧细）。
+    // 叶片叶尖必须按同一条线往里收，否则越靠后的级越容易戳穿机匣。
+    // 旧的写死尺寸：末级叶尖 0.54，而该处机匣只有 0.513 —— 穿模 0.027。
+    const LPC_CASE = { x0: -2.0, x1: -0.5, r0: 0.56, r1: 0.50 };
+    const LPC_CLEARANCE = 0.012;   // 叶尖到机匣内壁的最小间隙
+    function lpcCaseRadiusAt(x) {
+      const t = Math.min(1, Math.max(0, (x - LPC_CASE.x0) / (LPC_CASE.x1 - LPC_CASE.x0)));
+      return LPC_CASE.r0 + (LPC_CASE.r1 - LPC_CASE.r0) * t;
+    }
+    const lpcCase = new THREE.Mesh(
+      new THREE.CylinderGeometry(LPC_CASE.r0, LPC_CASE.r1, LPC_CASE.x1 - LPC_CASE.x0, 48, 1, true),
+      makeMat(0x6b7f9e, { metalness: 0.9, roughness: 0.4 })
+    );
+    lpcCase.rotation.z = Math.PI / 2;          // +Y → −X，所以 r0 落在进气侧
+    lpcCase.position.x = (LPC_CASE.x0 + LPC_CASE.x1) / 2;
     engineRoot.add(lpcCase);
     for (let s = 0; s < 4; s++) {
       const x = -1.85 + s * 0.34;
-      const disk = cylinder(0.19 + 0.02 * s, 0.19 + 0.02 * s, 0.13, lpcMat, 28);
+      const rHub = 0.19 + 0.02 * s;              // 与轮盘半径一致，叶根不悬空
+      const rTip = lpcCaseRadiusAt(x) - LPC_CLEARANCE;
+      const bladeLen = rTip - rHub;
+      const disk = cylinder(rHub, rHub, 0.13, lpcMat, 28);
       disk.position.x = x;
       lpc.add(register(disk));
-      const bg = new THREE.BoxGeometry(0.028, 0.26 + s * 0.02, 0.09);
-      bg.translate(0, 0.35 + s * 0.01, 0);
+      const bg = new THREE.BoxGeometry(0.028, bladeLen, 0.09);
+      bg.translate(0, rHub + bladeLen / 2, 0);
       const inst = new THREE.InstancedMesh(bg, lpcMat, 24);
       for (let i = 0; i < 24; i++) {
         const a = (i / 24) * Math.PI * 2;
