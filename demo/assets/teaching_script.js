@@ -1,7 +1,14 @@
 /* 航发智擎 · 分步讲解分镜数据
  * 负责人：D（知识库 / LLM），B（前端）只消费这份数据，不在这里改。
  * 约定：每个 step 对应 3D 里的一个部件，前端按 part + camera 驱动画面，
- *      按 lines 逐字打字幕，按 duration 自动走下一步。
+ *      按 lines 逐字打字幕。
+ *
+ * 关于时长（重要）：这里**不写 duration**。
+ *   每一步停留多久，由 teaching_ui.js 的 NARRATION 按字数自动算：
+ *     时长 = 字数 ÷ 9 字/秒 + 1.6 秒停留
+ *   所以 D 把讲解词从 80 字扩到 200 字，时长会自动从 ~11 秒变成 ~24 秒，前端不用改代码。
+ *   想给某一步特例（例如让评委多看一会儿），就在那一步加 fixedMs: 15000。
+ *
  * 内容口径：教学演示量级，依据 NASA Glenn《Beginner's Guide to Aeronautics》
  *          与 CCAR-33 公开条款，每句都能在公开资料里找到对应说明。
  */
@@ -12,7 +19,6 @@ window.TEACHING_SCRIPT = [
     part: 'fan',
     camera: 'fan',
     cut: 0.34,
-    duration: 20000,
     title: '第一站 · 风扇',
     lines: [
       '最前面这排宽叶片就是风扇，它把外面的空气吸进来。',
@@ -25,7 +31,6 @@ window.TEACHING_SCRIPT = [
     part: 'lpc',
     camera: 'lpc',
     cut: 0.34,
-    duration: 18000,
     title: '第二站 · 压气机',
     lines: [
       '风扇后面的压气机把空气一级一级挤紧，压力和温度同时升高。',
@@ -38,7 +43,6 @@ window.TEACHING_SCRIPT = [
     part: 'combustor',
     camera: 'combustor',
     cut: 0.34,
-    duration: 18000,
     title: '第三站 · 燃烧室',
     lines: [
       '燃烧室里喷油、点火，把化学能变成高温高压燃气。',
@@ -51,7 +55,6 @@ window.TEACHING_SCRIPT = [
     part: 'hpt',
     camera: 'hpt',
     cut: 0.34,
-    duration: 18000,
     title: '第四站 · 涡轮',
     lines: [
       '高温燃气先冲过高压涡轮，被取走一部分能量，再通过高压轴去带动前面的高压压气机。',
@@ -64,7 +67,6 @@ window.TEACHING_SCRIPT = [
     part: 'nozzle',
     camera: 'nozzle',
     cut: 0.34,
-    duration: 18000,
     title: '第五站 · 尾喷管',
     lines: [
       '最后剩下的压力能在尾喷管里变成高速射流，反作用力就是推力。',
