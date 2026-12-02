@@ -35,9 +35,10 @@
     h: [0, 11000],
     ma: [0, 0.85],
     t4: [1600, 1950],
-    // 5 个环境 / 构型 / 部件健康扩展自由量（偏离默认值时自动切 0D 循环微秒级精确计算）
+    // 6 个环境 / 构型 / 部件健康扩展自由量（偏离默认值时自动切 0D 循环微秒级精确计算）
     deltaISA: [-20, 30],
     bprScale: [0.6, 1.5],
+    fanD: [0.7, 1.3],
     etaFan: [0.75, 1.05],
     etaComp: [0.75, 1.05],
     etaTurb: [0.75, 1.05],
@@ -52,6 +53,7 @@
     t4: 1880,
     deltaISA: 0,
     bprScale: 1.0,
+    fanD: 1.0,
     etaFan: 1.0,
     etaComp: 1.0,
     etaTurb: 1.0,
@@ -68,6 +70,7 @@
     { key: 't4', name: '涡轮前最高温度设定', unit: 'K', range: ENVELOPE.t4, default: 1880, category: 'operating', examples: ['燃烧室稍微热一点', '提高热负荷', '降低涡轮前温度'] },
     { key: 'deltaISA', name: '环境大气温差 (ΔISA)', unit: '°C', range: ENVELOPE.deltaISA, default: 0, category: 'environment', examples: ['夏天大热天起飞', '极寒天气', '环境温度高20度'] },
     { key: 'bprScale', name: '涵道比构型倍率', unit: '×', range: ENVELOPE.bprScale, default: 1.0, category: 'design', examples: ['把风扇做大一点', '改成大涵道比省油构型', '低涵道比军用趋势'] },
+    { key: 'fanD', name: '风扇直径倍率（C3 几何验证）', unit: '×', range: ENVELOPE.fanD, default: 1.0, category: 'design', examples: ['把风扇直径加大8%', '缩小进气口径'] },
     { key: 'etaFan', name: '风扇气动效率倍率', unit: '×', range: ENVELOPE.etaFan, default: 1.0, category: 'health', examples: ['风扇轻微磨损', '叶片结冰效率下降', '升级高效风扇'] },
     { key: 'etaComp', name: '压气机气动效率倍率', unit: '×', range: ENVELOPE.etaComp, default: 1.0, category: 'health', examples: ['压气机积灰老化', '压气机叶片脏污'] },
     { key: 'etaTurb', name: '涡轮气动效率倍率', unit: '×', range: ENVELOPE.etaTurb, default: 1.0, category: 'health', examples: ['涡轮热端轻微烧蚀', '热端冷却变差'] },
@@ -83,35 +86,35 @@
     idle: {
       id: 'idle',
       name: '地面慢车',
-      n1: 27, h: 0, ma: 0, t4: 1880, deltaISA: 0, bprScale: 1, etaFan: 1, etaComp: 1, etaTurb: 1,
+      n1: 27, h: 0, ma: 0, t4: 1880, deltaISA: 0, bprScale: 1, fanD: 1, etaFan: 1, etaComp: 1, etaTurb: 1,
       fault: false, severity: 0,
       note: '海平面静止低转速，维持压气机稳定与附件供电，推力最小、裕度最高'
     },
     cruise: {
       id: 'cruise',
       name: '高空巡航',
-      n1: 82, h: 10668, ma: 0.78, t4: 1820, deltaISA: 0, bprScale: 1, etaFan: 1, etaComp: 1, etaTurb: 1,
+      n1: 82, h: 10668, ma: 0.78, t4: 1820, deltaISA: 0, bprScale: 1, fanD: 1, etaFan: 1, etaComp: 1, etaTurb: 1,
       fault: false, severity: 0,
       note: '约 35000 ft / Ma 0.78 典型巡航点，高空空气稀薄使推力下降，但耗油率较优'
     },
     takeoff: {
       id: 'takeoff',
       name: '海平面起飞',
-      n1: 100, h: 0, ma: 0.25, t4: 1920, deltaISA: 0, bprScale: 1, etaFan: 1, etaComp: 1, etaTurb: 1,
+      n1: 100, h: 0, ma: 0.25, t4: 1920, deltaISA: 0, bprScale: 1, fanD: 1, etaFan: 1, etaComp: 1, etaTurb: 1,
       fault: false, severity: 0,
       note: '满油门大推力工况，推力最大，同时 EGT 升高、喘振裕度收窄'
     },
     bird: {
       id: 'bird',
       name: '起飞鸟击',
-      n1: 85, h: 1200, ma: 0.32, t4: 1900, deltaISA: 0, bprScale: 1, etaFan: 1, etaComp: 1, etaTurb: 1,
+      n1: 85, h: 1200, ma: 0.32, t4: 1900, deltaISA: 0, bprScale: 1, fanD: 1, etaFan: 1, etaComp: 1, etaTurb: 1,
       fault: 'bird_strike', severity: 1.0,
       note: '起飞爬升段风扇遭遇鸟击，风扇效率与流量下降，导致推力骤降、EGT 上升、风扇裕度收窄'
     },
     reset: {
       id: 'reset',
       name: '健康复位',
-      n1: 85, h: 0, ma: 0.25, t4: 1880, deltaISA: 0, bprScale: 1, etaFan: 1, etaComp: 1, etaTurb: 1,
+      n1: 85, h: 0, ma: 0.25, t4: 1880, deltaISA: 0, bprScale: 1, fanD: 1, etaFan: 1, etaComp: 1, etaTurb: 1,
       fault: false, severity: 0,
       note: '恢复健康构型与默认演示工况'
     }
@@ -142,6 +145,11 @@
     return Date.now();
   }
 
+  function round1(val) {
+    if (typeof val !== 'number' || !Number.isFinite(val)) return null;
+    return Math.round(val * 10) / 10;
+  }
+
   function getSurrogateData(customSurrogate) {
     return customSurrogate || (root && root.SURROGATE) || null;
   }
@@ -157,6 +165,7 @@
     return (
       Math.abs(inputs.deltaISA) > 1e-9 ||
       Math.abs(inputs.bprScale - 1.0) > 1e-9 ||
+      Math.abs(inputs.fanD - 1.0) > 1e-9 ||
       Math.abs(inputs.etaFan - 1.0) > 1e-9 ||
       Math.abs(inputs.etaComp - 1.0) > 1e-9 ||
       Math.abs(inputs.etaTurb - 1.0) > 1e-9
@@ -164,7 +173,7 @@
   }
 
   /**
-   * 规范化并校验 10 维仿真输入，返回限幅后的合法参数与中文警告列表。
+   * 规范化并校验仿真输入，返回限幅后的合法参数与中文警告列表。
    */
   function normalizeParams(raw) {
     const src = (raw && typeof raw === 'object') ? raw : {};
@@ -182,6 +191,7 @@
     const pT4 = parseFinite(rawT4Input, DEFAULTS.t4);
     const pIsa = parseFinite(src.deltaISA !== undefined ? src.deltaISA : src.dISA, DEFAULTS.deltaISA);
     const pBpr = parseFinite(src.bprScale, DEFAULTS.bprScale);
+    const pFanD = parseFinite(src.fanD, DEFAULTS.fanD);
     const pEF = parseFinite(src.etaFan, DEFAULTS.etaFan);
     const pEC = parseFinite(src.etaComp, DEFAULTS.etaComp);
     const pET = parseFinite(src.etaTurb, DEFAULTS.etaTurb);
@@ -192,6 +202,7 @@
     if (pT4.invalid) { clamped = true; warnings.push('涡轮前温度 T4 非有效数值，已回退默认值 1880 K'); }
     if (pIsa.invalid) { clamped = true; warnings.push('环境温差 deltaISA 非有效数值，已回退 0°C'); }
     if (pBpr.invalid) { clamped = true; warnings.push('涵道比倍率 bprScale 非有效数值，已回退 1.0'); }
+    if (pFanD.invalid) { clamped = true; warnings.push('风扇直径倍率 fanD 非有效数值，已回退 1.0'); }
     if (pEF.invalid) { clamped = true; warnings.push('风扇效率倍率 etaFan 非有效数值，已回退 1.0'); }
     if (pEC.invalid) { clamped = true; warnings.push('压气机效率倍率 etaComp 非有效数值，已回退 1.0'); }
     if (pET.invalid) { clamped = true; warnings.push('涡轮效率倍率 etaTurb 非有效数值，已回退 1.0'); }
@@ -222,6 +233,7 @@
     const t4 = clampDim(pT4.value, ENVELOPE.t4, '涡轮前温度 T4', ' K');
     const deltaISA = clampDim(pIsa.value, ENVELOPE.deltaISA, '环境温差 ΔISA', '°C');
     const bprScale = clampDim(pBpr.value, ENVELOPE.bprScale, '涵道比倍率', '×');
+    const fanD = clampDim(pFanD.value, ENVELOPE.fanD, '风扇直径倍率', '×');
     const etaFan = clampDim(pEF.value, ENVELOPE.etaFan, '风扇效率倍率', '×');
     const etaComp = clampDim(pEC.value, ENVELOPE.etaComp, '压气机效率倍率', '×');
     const etaTurb = clampDim(pET.value, ENVELOPE.etaTurb, '涡轮效率倍率', '×');
@@ -249,7 +261,7 @@
     }
 
     return {
-      inputs: { n1, h, ma, t4, deltaISA, bprScale, etaFan, etaComp, etaTurb },
+      inputs: { n1, h, ma, t4, deltaISA, bprScale, fanD, etaFan, etaComp, etaTurb },
       model,
       fault: faultId,
       severity,
@@ -259,7 +271,7 @@
   }
 
   // ============================================================
-  // 3. 0D 教学循环（支持 5 个扩展自由量）与离线多项式代理模型
+  // 3. 0D 教学循环（支持 6 个扩展自由量 + 截面温度 stations）与离线多项式代理
   // ============================================================
 
   function isa(h, deltaISA) {
@@ -274,6 +286,7 @@
     const e = ext || {};
     const deltaISA = e.deltaISA || 0;
     const bprScale = e.bprScale !== undefined ? e.bprScale : 1.0;
+    const fanD = e.fanD !== undefined ? e.fanD : 1.0;
     const etaFanScale = e.etaFan !== undefined ? e.etaFan : 1.0;
     const etaCompScale = e.etaComp !== undefined ? e.etaComp : 1.0;
     const etaTurbScale = e.etaTurb !== undefined ? e.etaTurb : 1.0;
@@ -290,8 +303,8 @@
     const pt0 = p0 * Math.pow(tt0 / t0, 3.5);
     const sigma = pt0 / 101325;
 
-    // 空气质量流量随进气总温升高（大热天）下降，随风扇效率衰减略有下降
-    const fanFlowFactor = 1 + 0.35 * (etaFanScale - 1);
+    // 进气面积 ∝ fanD²，故无部件特性图时质量流量与推力按 fanD² 缩放
+    const fanFlowFactor = (1 + 0.35 * (etaFanScale - 1)) * fanD * fanD;
     const mdot = 360 * Math.pow(n, 1.15) * Math.pow(sigma, 0.55) * Math.sqrt(288.15 / tt0) * (1 + 0.05 * ma) * fanFlowFactor;
     const fpr = 1.18 + 0.42 * n * n;
     const opr = 7 + 30 * n * n;
@@ -304,6 +317,8 @@
     const dtFan = tt13 - tt0;
     const dtTurb = dtCore + (1 + bpr) * dtFan * 0.98;
     const tt5 = Math.max(t4 - dtTurb / 0.99 + (1 - etaTurbScale) * 180, 650);
+    // 高压涡轮出口总温（驱动核心压气机后，处于 t4 与 tt5 之间）
+    const tt45 = Math.max(t4 - dtCore / 0.99, tt5);
 
     const tr = Math.max(0.30, 1 - dtTurb / (etaT * t4));
     const pt5 = pt0 * fpr * opr * Math.pow(tr, 3.5);
@@ -345,7 +360,13 @@
     const egt = tt5 - 273.15;
     const smHpc = 34 - 8 * n - 14 * (t4 - 1200) / 700 - 4 * ma + (etaCompScale - 1) * 30 - deltaISA * 0.06;
     const smFan = 30 - 6 * n - 6 * (t4 - 1200) / 700 - 3 * ma + (etaFanScale - 1) * 25 - deltaISA * 0.04;
-    return { F: thrust, sfc, egt, smHpc, smFan, t4, opr, fpr, bpr, mf };
+    const stations = {
+      t3C: round1(tt3 - 273.15),
+      t4C: round1(t4 - 273.15),
+      t45C: round1(tt45 - 273.15),
+      t5C: round1(egt)
+    };
+    return { F: thrust, sfc, egt, smHpc, smFan, t4, opr, fpr, bpr, mf, stations };
   }
 
   function surrogate(vals, customSurrogate) {
@@ -390,6 +411,18 @@
     const smHpc = dot(w.sm_hpc);
     const smFan = dot(w.sm_fan);
     const n = vals[0] / 100;
+    const t4 = 950 + (vals[3] - 950) * Math.pow(n, 1.1);
+    const opr = 7 + 30 * n * n;
+    const fpr = 1.18 + 0.42 * n * n;
+    const bpr = 5.6 - 1.4 * n;
+
+    // 契约 C-1：供 B2 温度上色使用的截面温度（摄氏度，1 位小数）
+    const [t0] = isa(vals[1], 0);
+    const tt0 = t0 * (1 + 0.2 * vals[2] * vals[2]);
+    const tt13 = tt0 * (1 + (Math.pow(fpr, 0.2857) - 1) / 0.90);
+    const tt3 = tt13 * (1 + (Math.pow(opr, 0.2857) - 1) / 0.88);
+    const tt5 = egt + 273.15;
+    const tt45 = Math.max(t4 - (tt3 - tt13) / 0.99, tt5);
 
     return {
       F,
@@ -397,11 +430,17 @@
       egt,
       smHpc,
       smFan,
-      t4: 950 + (vals[3] - 950) * Math.pow(n, 1.1),
-      opr: 7 + 30 * n * n,
-      fpr: 1.18 + 0.42 * n * n,
-      bpr: 5.6 - 1.4 * n,
-      mf: sfc * Math.max(F, 0) / 3600
+      t4,
+      opr,
+      fpr,
+      bpr,
+      mf: sfc * Math.max(F, 0) / 3600,
+      stations: {
+        t3C: round1(tt3 - 273.15),
+        t4C: round1(t4 - 273.15),
+        t45C: round1(tt45 - 273.15),
+        t5C: round1(egt)
+      }
     };
   }
 
@@ -411,13 +450,19 @@
     if (!cfg) return base;
     const s = Math.max(0, Math.min(1, severity));
     const factor = 1 - cfg.thrustLossRatio * s;
+    const nextEgt = base.egt + cfg.egtDeltaC * s;
+    const nextStations = base.stations ? Object.assign({}, base.stations, {
+      t45C: base.stations.t45C !== null ? round1(base.stations.t45C + cfg.egtDeltaC * 0.5 * s) : null,
+      t5C: round1(nextEgt)
+    }) : null;
     return Object.assign({}, base, {
       F: base.F * factor,
       sfc: base.sfc / Math.max(factor, 0.2),
-      egt: base.egt + cfg.egtDeltaC * s,
+      egt: nextEgt,
       smFan: base.smFan + cfg.smFanDelta * s,
       smHpc: base.smHpc + cfg.smHpcDelta * s,
-      mf: base.mf * (1 - cfg.mfLossRatio * s)
+      mf: base.mf * (1 - cfg.mfLossRatio * s),
+      stations: nextStations
     });
   }
 
@@ -501,8 +546,6 @@
 
   /**
    * 相对增量调节并对比（专为 LLM 处理“马力大一点 / 稍微热一点 / 环境更热”设计）。
-   * deltas 支持：deltaN1, deltaH, deltaMa, deltaT4, deltaISA, deltaBprScale,
-   *             deltaEtaFan, deltaEtaComp, deltaEtaTurb, deltaSeverity 及绝对覆盖字段。
    */
   function adjustAndSimulate(baseParams, deltas, options) {
     const before = runSimulation(baseParams, options);
@@ -524,6 +567,7 @@
       t4: addIf(b.t4, d.deltaT4 !== undefined ? d.deltaT4 : d.dT4, d.t4),
       deltaISA: addIf(b.deltaISA, d.deltaISA_inc !== undefined ? d.deltaISA_inc : d.dISA, d.deltaISA),
       bprScale: addIf(b.bprScale, d.deltaBprScale, d.bprScale),
+      fanD: addIf(b.fanD, d.deltaFanD, d.fanD),
       etaFan: addIf(b.etaFan, d.deltaEtaFan, d.etaFan),
       etaComp: addIf(b.etaComp, d.deltaEtaComp, d.etaComp),
       etaTurb: addIf(b.etaTurb, d.deltaEtaTurb, d.etaTurb),
@@ -562,7 +606,7 @@
     const key = ENVELOPE[paramKey] ? paramKey : 'n1';
     const defaultSteps = {
       n1: 5, h: 1000, ma: 0.05, t4: 30,
-      deltaISA: 10, bprScale: 0.1, etaFan: -0.05, etaComp: -0.05, etaTurb: -0.05, severity: 0.25
+      deltaISA: 10, bprScale: 0.1, fanD: 0.08, etaFan: -0.05, etaComp: -0.05, etaTurb: -0.05, severity: 0.25
     };
     const delta = (typeof stepDelta === 'number' && Number.isFinite(stepDelta) && stepDelta !== 0)
       ? stepDelta
