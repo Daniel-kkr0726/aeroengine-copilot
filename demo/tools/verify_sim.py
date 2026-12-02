@@ -89,6 +89,12 @@ const adjHotter = sim.adjustAndSimulate({ n1: 85, h: 0, ma: 0.25, t4: 1880 }, { 
 // 8. analyzeSensitivity & DOF_CATALOG
 const sensN1 = sim.analyzeSensitivity({ n1: 85, h: 0, ma: 0.25, t4: 1880 }, 'n1', 5, opts);
 
+// 9. C-1 stations 温度与 10. C3 fanD 平方缩放验证
+const fanDTest = {
+  base: sim.runSimulation({ n1: 85, h: 0, ma: 0.25, t4: 1880, model: 'cycle' }, opts),
+  bigger: sim.runSimulation({ n1: 85, h: 0, ma: 0.25, t4: 1880, fanD: 1.08, model: 'surrogate' }, opts),
+};
+
 const sweepSur = sim.sweepN1({ h: 0, ma: 0.25, t4: 1880, model: 'surrogate' }, 1, opts);
 const sweepCyc = sim.sweepN1({ h: 0, ma: 0.25, t4: 1880, model: 'cycle' }, 1, opts);
 const bench = sim.benchmark({ n1: 85, h: 0, ma: 0.25, t4: 1880 }, opts);
@@ -102,6 +108,7 @@ process.stdout.write(JSON.stringify({
   adjPowerUp,
   adjHotter,
   sensN1,
+  fanDTest,
   dofCatalog: sim.DOF_CATALOG,
   sweep: {
     surPoints: sweepSur.points.length,
@@ -226,13 +233,34 @@ def main():
     # 8. analyzeSensitivity & DOF_CATALOG
     sn = data["sensN1"]
     assert sn["actualDelta"] == 5 and sn["responseDelta"]["F"] > 0 and sn["safetyMargins"]["egtToRedlineC"] > 0
-    assert len(data["dofCatalog"]) == 10, f"Expected 10 DOFs in catalog, got {len(data['dofCatalog'])}"
+    assert len(data["dofCatalog"]) == 11, f"Expected 11 DOFs in catalog, got {len(data['dofCatalog'])}"
     print(
-        f"[PASS] 8. analyzeSensitivity() & DOF_CATALOG (10 DOFs): "
+        f"[PASS] 8. analyzeSensitivity() & DOF_CATALOG (11 DOFs): "
         f"EGT margin={sn['safetyMargins']['egtToRedlineC']:.1f}C, +5% N1 -> +{sn['responseDelta']['F']:.1f}kN"
     )
 
-    print("\nALL 8 ROLE-C SIMULATION & SKILLS CHECKS PASSED.")
+    # 9. C-1 stations temperatures (for B2 temperature coloring)
+    st_to = p_takeoff["stations"]
+    assert st_to and all(k in st_to and isinstance(st_to[k], (int, float)) for k in ("t3C", "t4C", "t45C", "t5C"))
+    assert st_to["t4C"] > st_to["t45C"] >= st_to["t5C"] > 0 and st_to["t4C"] > st_to["t3C"] > 0, f"Station temperature order invalid: {st_to}"
+    assert bf["stations"]["t5C"] > bh["stations"]["t5C"], "Bird strike should raise stations.t5C"
+    print(
+        f"[PASS] 9. C-1 stations temperatures (takeoff): "
+        f"t3={st_to['t3C']}C, t4={st_to['t4C']}C, t45={st_to['t45C']}C, t5={st_to['t5C']}C"
+    )
+
+    # 10. C3 fanD geometric scaling verification (F ~ fanD^2)
+    fd_base = data["fanDTest"]["base"]
+    fd_big = data["fanDTest"]["bigger"]
+    ratio = fd_big["F"] / fd_base["F"]
+    assert fd_big["model"] == "cycle" and fd_big["extendedDofActive"] is True
+    assert abs(ratio - 1.08 ** 2) < 1e-4, f"Expected F ratio ~ 1.08^2 (1.1664), got {ratio}"
+    print(
+        f"[PASS] 10. C3 fanD=1.08 scaling: F {fd_base['F']:.1f} -> {fd_big['F']:.1f} kN "
+        f"(ratio={ratio:.4f}, expected 1.1664)"
+    )
+
+    print("\nALL 10 ROLE-C SIMULATION & SKILLS CHECKS PASSED.")
 
 
 if __name__ == "__main__":
