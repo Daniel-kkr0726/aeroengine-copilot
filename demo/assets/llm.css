@@ -338,3 +338,24 @@
     margin-left: 0;
   }
 }
+
+/* ---------- B3：LLM 回复里的 Markdown 渲染 ---------- */
+
+.messages .msg p { margin: 0 0 6px; }
+.messages .msg p:last-child { margin-bottom: 0; }
+.messages .msg ul,
+.messages .msg ol { margin: 6px 0 6px 18px; padding: 0; }
+.messages .msg li { margin: 3px 0; line-height: 1.7; }
+.messages .msg strong { color: #eaf8ff; font-weight: 600; }
+.messages .msg em { font-style: italic; color: #cfe3f6; }
+.messages .msg code {
+  font-family: var(--mono, ui-monospace, Consolas, monospace);
+  font-size: 11.5px; padding: 1px 5px; border-radius: 4px;
+  background: rgba(70, 200, 255, 0.13);
+  border: 1px solid rgba(70, 200, 255, 0.18);
+  word-break: break-word;
+}
+.messages .msg .md-h {
+  margin: 8px 0 4px; font-weight: 600; color: #9de5ff;
+}
+.messages .msg .md-dot { color: var(--muted, #8d9dbb); margin: 2px 0; }

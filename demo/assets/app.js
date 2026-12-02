@@ -220,6 +220,17 @@
   const lerp = (a, b, k) => a + (b - a) * k;
   const easeInOut = (k) => (k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2);
 
+  // 角度工具：把任意角度折回 (-π, π]，并求出两角之间的最短转向。
+  // 没有这个，拖几圈之后 theta 会累加到几十弧度，归位时会反着多转好几圈。
+  const TWO_PI = Math.PI * 2;
+  function wrapPi(a) {
+    let x = a % TWO_PI;
+    if (x > Math.PI) x -= TWO_PI;
+    if (x < -Math.PI) x += TWO_PI;
+    return x;
+  }
+  function shortestDelta(from, to) { return wrapPi(to - from); }
+
   function flyTo(preset, ms = 900) {
     if (!preset) return;
     camTween.from = {
@@ -230,6 +241,8 @@
       theta: preset.theta, phi: preset.phi, r: preset.r,
       target: { x: preset.target.x, y: preset.target.y, z: preset.target.z }
     };
+    // 关键：转角和目标角之间只走最短的那一边
+    camTween.to.theta = camTween.from.theta + shortestDelta(camTween.from.theta, preset.theta);
     camTween.t = 0;
     camTween.dur = Math.max(0.15, ms / 1000);
     camTween.active = true;
@@ -247,7 +260,10 @@
     orbit.target.x = lerp(camTween.from.target.x, camTween.to.target.x, k);
     orbit.target.y = lerp(camTween.from.target.y, camTween.to.target.y, k);
     orbit.target.z = lerp(camTween.from.target.z, camTween.to.target.z, k);
-    if (camTween.t >= 1) camTween.active = false;
+    if (camTween.t >= 1) {
+      camTween.active = false;
+      orbit.theta = wrapPi(orbit.theta);   // 补间结束顺手归一，保持数值在 ±π
+    }
   }
 
   // 每帧调用一次：把 5 个部件沿 X 轴推开 / 收拢
@@ -260,6 +276,85 @@
     if (nacelleMesh && nacelleMesh.material) {
       nacelleMesh.material.opacity = 0.28 * (1 - 0.7 * k);
     }
+  }
+
+  // ============================================================
+  // 2.6 B2：温度 → 颜色（示意色阶，不是真实温度场）
+  // ============================================================
+
+  const TEMP_STOPS = [
+    { t: 300,  c: new THREE.Color(0x3f7bd9) },   // 冷蓝
+    { t: 650,  c: new THREE.Color(0xe8c85a) },   // 黄
+    { t: 1000, c: new THREE.Color(0xe4552e) },   // 橙红
+    { t: 1300, c: new THREE.Color(0xa81f14) }    // 暗红
+  ];
+
+  function tempColor(tC, out) {
+    const c = out || new THREE.Color();
+    if (!(typeof tC === 'number') || !isFinite(tC)) return c.set(0x8a98ad);
+    if (tC <= TEMP_STOPS[0].t) return c.copy(TEMP_STOPS[0].c);
+    for (let i = 1; i < TEMP_STOPS.length; i += 1) {
+      const a = TEMP_STOPS[i - 1], b = TEMP_STOPS[i];
+      if (tC <= b.t) {
+        const k = (tC - a.t) / (b.t - a.t);
+        return c.copy(a.c).lerp(b.c, k);
+      }
+    }
+    return c.copy(TEMP_STOPS[TEMP_STOPS.length - 1].c);
+  }
+
+  const _tempOut = new THREE.Color();
+
+  // 温度取哪来：优先 C 的 stations（契约 C-1），没有就退回 t4/egt 近似
+  function applyTempColors(r) {
+    const st = (r && r.stations) || null;
+    const t4C = (st && typeof st.t4C === 'number') ? st.t4C : (r.t4 - 273.15);
+    const t45C = (st && typeof st.t45C === 'number') ? st.t45C : r.egt;
+    const t5C = (st && typeof st.t5C === 'number') ? st.t5C : r.egt;
+    const map = { combustor: t4C, hpt: t45C, nozzle: t5C };
+
+    Object.keys(map).forEach((key) => {
+      const g = parts[key];
+      if (!g || state.selected === key) return;      // 高亮优先，选中件不被温度色覆盖
+      tempColor(map[key], _tempOut);
+      g.traverse((o) => {
+        if (o.isMesh && o.material && o.material.color) {
+          o.material.color.lerp(_tempOut, 0.15);      // 平滑过渡，拖滑杆时不闪
+        }
+      });
+    });
+  }
+
+  // ============================================================
+  // 2.7 B4：镜头归位（主动 + 8 秒被动）
+  // ============================================================
+
+  let idleTimer = null;
+  const IDLE_MS = 8000;          // 松手后多久自动回全景
+
+  // 三条例外：讲解中 / 部件卡打开 / 补间进行中 都不许自动归位
+  function canAutoHome() {
+    if (dragging || camTween.active) return false;
+    if (window.TEACH_UI && typeof window.TEACH_UI.current === 'function' && window.TEACH_UI.current()) return false;
+    const card = $('partCard');
+    if (card && !card.hidden) return false;
+    return true;
+  }
+
+  function resetView(ms = 700) {
+    clearHighlight();
+    state.selected = null;
+    flyTo(CAM_PRESETS.overview, ms);
+    return { ok: true };
+  }
+
+  // 每次交互后重新计时
+  function pokeIdle() {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      idleTimer = null;
+      if (canAutoHome()) resetView(900);
+    }, IDLE_MS);
   }
   const partAnchors = {};
 
@@ -324,6 +419,9 @@
     engineRoot = new THREE.Group();
     scene.add(engineRoot);
     buildEngine();
+
+    // B1：气流粒子。剖切要兼容，把 clipPlane 传进去（不给 C/D，只在内部用）
+    if (window.AERO_FLOW) window.AERO_FLOW.init(scene, host, { clipPlane });
 
     // 标签层
     const layer = document.createElement('div');
@@ -720,6 +818,7 @@
     dom.addEventListener('pointerdown', (e) => {
       dragging = true; dragMoved = 0;
       lastX = e.clientX; lastY = e.clientY;
+      camTween.active = false;          // B4：手一碰就让位，补间不跟人抢方向
       dom.setPointerCapture(e.pointerId);
     });
     dom.addEventListener('pointermove', (e) => {
@@ -727,15 +826,16 @@
       const dx = e.clientX - lastX, dy = e.clientY - lastY;
       lastX = e.clientX; lastY = e.clientY;
       dragMoved += Math.abs(dx) + Math.abs(dy);
-      orbit.theta -= dx * 0.006;
+      orbit.theta = wrapPi(orbit.theta - dx * 0.006);   // 折回 ±π，避免转多圈后角度无限累加
       orbit.phi = clamp(orbit.phi - dy * 0.005, 0.35, 2.3);
       autoSpin = 0;
     });
-    dom.addEventListener('pointerup', () => { dragging = false; });
-    dom.addEventListener('pointercancel', () => { dragging = false; });
+    dom.addEventListener('pointerup', () => { dragging = false; pokeIdle(); });
+    dom.addEventListener('pointercancel', () => { dragging = false; pokeIdle(); });
     dom.addEventListener('wheel', (e) => {
       e.preventDefault();
       orbit.r = clamp(orbit.r + e.deltaY * 0.006, 6.2, 18);
+      pokeIdle();
     }, { passive: false });
   }
 
@@ -813,6 +913,9 @@
       });
     }
 
+    applyTempColors(r);
+    if (window.AERO_FLOW) window.AERO_FLOW.update(dt, state, r);
+
     applyExplode();
     updateLabels();
   }
@@ -827,7 +930,7 @@
 
     if (!dragging && !camTween.active) {
       autoSpin += dt;
-      if (autoSpin > 3) orbit.theta += dt * 0.05;
+      if (autoSpin > 3) orbit.theta = wrapPi(orbit.theta + dt * 0.05);
     }
 
     applyCamTween(dt);
@@ -873,6 +976,41 @@
     if (state.selected) renderPartCard(state.selected);
   }
 
+  // ============================================================
+  // 5.5 状态广播（契约 C-2）：B 发，C / D 听
+  //     频道名 aero:state；只在状态变化后发，120ms 防抖。
+  //     事件里不做任何 DOM 操作，只把当前状态与仿真结果递出去。
+  // ============================================================
+  let stateEventTimer = null;
+  const STATE_EVENT_MS = 120;
+
+  function emitState() {
+    if (stateEventTimer) clearTimeout(stateEventTimer);
+    stateEventTimer = setTimeout(() => {
+      stateEventTimer = null;
+      try {
+        const r = solve(true);
+        const detail = {
+          at: performance.now(),
+          state: {
+            n1: state.n1, h: state.h, ma: state.ma, t4: state.t4,
+            model: state.model, fault: state.fault,
+            severity: state.severity, selected: state.selected
+          },
+          result: {
+            F: r.F, egt: r.egt, sfc: r.sfc,
+            smHpc: r.smHpc, smFan: r.smFan, mf: r.mf,
+            stations: r.stations || null
+          },
+          alerts: (r.alerts || []).map((a) => (typeof a === 'string' ? a : a.text))
+        };
+        window.dispatchEvent(new CustomEvent('aero:state', { detail: detail }));
+      } catch (e) {
+        // 没有监听者、或浏览器不支持 CustomEvent 时静默跳过，绝不影响主流程
+      }
+    }, STATE_EVENT_MS);
+  }
+
   function setState(patch, opts = {}) {
     Object.assign(state, patch);
     $('n1').value = state.n1;
@@ -883,6 +1021,7 @@
     if (!opts.silent) {
       // 3D 选择的部件卡片同步
     }
+    emitState();          // 状态变了就广播（120ms 内多次变化只发一次）
   }
 
   const EXTRA_DEFAULTS = { deltaISA: 0, bprScale: 1, etaFan: 1, etaComp: 1, etaTurb: 1 };
@@ -922,6 +1061,7 @@
       $('t4').value = state.t4;
       updateUI();
       if (k < 1) requestAnimationFrame(step);
+      else emitState();          // 过渡结束再广播一次，别让监听者收到一堆中间值
     })();
   }
 
@@ -1202,8 +1342,8 @@
     ];
     sliders.forEach(([id, key, conv]) => {
       $(id).addEventListener('input', (e) => {
-        state[key] = conv(e.target.value);
-        updateUI();
+        // 走 setState 而不是直接改 state：这样拖滑杆也会广播 aero:state
+        setState({ [key]: conv(e.target.value) });
       });
     });
 
@@ -1211,6 +1351,15 @@
       state.cut = Number(e.target.value);
       clipPlane.constant = 1.3 - 1.55 * state.cut;
     });
+
+    // B1：气流开关
+    if ($('flowOn')) {
+      $('flowOn').addEventListener('change', (e) => {
+        if (window.AERO_FLOW && typeof window.AERO_FLOW.setEnabled === 'function') {
+          window.AERO_FLOW.setEnabled(e.target.checked);
+        }
+      });
+    }
 
     // 爆炸视图滑杆
     if ($('explode')) {
@@ -1270,11 +1419,28 @@
     });
   }
 
+  // B4：主动归位的三个入口（按钮 / 双击 / 键盘 R），都走同一个 resetView
+  function bindHome() {
+    const btn = $('camHome');
+    if (btn) btn.addEventListener('click', () => resetView(700));
+
+    const vp = $('viewport');
+    if (vp) vp.addEventListener('dblclick', () => resetView(700));
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'r' && e.key !== 'R') return;
+      const tag = ((e.target && e.target.tagName) || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea') return;    // 别抢输入框里的 r
+      resetView(700);
+    });
+  }
+
   function start() {
     if (new URLSearchParams(location.search).has('static')) {
       document.body.classList.add('static');
     }
     bindUI();
+    bindHome();
     registerTools();
     buildScriptShim();
     init3D();          // 需要先有 surrogate/cycle，再建场景
@@ -1423,6 +1589,7 @@
       applyPreset('bird');
       state.severity = clamp(typeof severity === 'number' ? severity : 1, 0, 1);
       updateUI();
+      emitState();
       return { ok: true, fault: 'bird_strike', severity: state.severity };
     },
 
@@ -1443,6 +1610,10 @@
     // 调试用：讲解脚本 / 联调时读当前状态
     getState() { return Object.assign({}, state); },
     getResult() { return solve(true); },
+    // B4：供 LLM / C 调用，回到整机全景
+    resetView(ms) { return resetView(typeof ms === 'number' ? ms : 700); },
+    // B1：气流模块初始化时要用，别给 C/D 直接用
+    getClipPlane() { return clipPlane; },
     PARTS: PART_KEYS.slice(),
     CAMERAS: Object.keys(CAM_PRESETS)
   };

@@ -737,3 +737,82 @@ input[type="range"]::-moz-range-thumb {
   .teach-bar { bottom: 56px; gap: 4px; }
   .teach-bar button { padding: 5px 9px; font-size: 11px; }
 }
+
+/* ---------- B1/B2：舞台底部工具条、温度色标 ---------- */
+
+.stage-foot { align-items: flex-end; }
+.foot-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.foot-side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+
+.flow-toggle { padding: 6px 12px; gap: 6px; cursor: pointer; }
+.flow-toggle input[type="checkbox"] {
+  width: 13px; height: 13px; margin: 0;
+  accent-color: #46c8ff; cursor: pointer;
+}
+
+.foot-btn {
+  font-size: 11.5px; padding: 6px 12px; border-radius: 999px;
+  border: 1px solid var(--line-2); color: #b9cdeb;
+  background: rgba(6, 12, 23, 0.72); cursor: pointer;
+  transition: all 0.18s ease; backdrop-filter: blur(6px);
+}
+.foot-btn:hover { border-color: rgba(70, 200, 255, 0.5); color: #eaf8ff; }
+
+.temp-legend {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 10.5px; color: var(--muted);
+  letter-spacing: 0.02em;
+}
+.temp-legend i {
+  display: block; width: 34px; height: 6px; border-radius: 3px;
+  background: linear-gradient(90deg, #3f7bd9, #e8c85a, #e4552e, #a81f14);
+}
+.temp-legend em { font-style: normal; opacity: 0.7; margin-left: 4px; }
+
+/* ---------- B5：状态播报窗（此刻的发动机） ---------- */
+
+.narrator {
+  position: absolute; left: 18px; top: 78px; width: 300px;
+  z-index: 6; padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(70, 200, 255, 0.24);
+  background: linear-gradient(180deg, rgba(12, 24, 43, 0.96), rgba(7, 14, 26, 0.97));
+  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.55);
+  animation: cardIn 0.22s ease;
+}
+.narrator[hidden] { display: none; }
+.narrator.busy { opacity: 0.9; }
+
+.narrator-head { display: flex; align-items: center; gap: 8px; }
+.narrator-title {
+  flex: 1; font-size: 12.5px; font-weight: 600;
+  color: #9de5ff; letter-spacing: 0.04em;
+}
+.narrator-head button {
+  font-size: 10.5px; padding: 4px 9px; border-radius: 999px;
+  border: 1px solid var(--line-2); background: rgba(70, 200, 255, 0.07);
+  color: #b9cdeb; cursor: pointer; transition: all 0.18s ease;
+}
+.narrator-head button:hover:not(:disabled) { border-color: rgba(70, 200, 255, 0.55); color: #eaf8ff; }
+.narrator-head button:disabled { opacity: 0.45; cursor: default; }
+.narrator-head #narratorClose {
+  border: 0; background: none; color: var(--muted);
+  font-size: 16px; line-height: 1; padding: 0 4px;
+}
+
+.narrator-body {
+  margin-top: 9px; min-height: 2.6em; max-height: 168px; overflow: auto;
+  font-size: 12.5px; line-height: 1.75; color: #d7e6f5;
+}
+.narrator-body .num { font-family: var(--mono); color: #9de5ff; }
+
+.narrator-foot {
+  margin-top: 8px; padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: 10.5px; color: var(--muted);
+}
+.narrator-foot.llm { color: #7fd8ff; }
+
+@media (max-width: 1180px) {
+  .narrator { width: 240px; }
+}
