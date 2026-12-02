@@ -976,6 +976,41 @@
     if (state.selected) renderPartCard(state.selected);
   }
 
+  // ============================================================
+  // 5.5 状态广播（契约 C-2）：B 发，C / D 听
+  //     频道名 aero:state；只在状态变化后发，120ms 防抖。
+  //     事件里不做任何 DOM 操作，只把当前状态与仿真结果递出去。
+  // ============================================================
+  let stateEventTimer = null;
+  const STATE_EVENT_MS = 120;
+
+  function emitState() {
+    if (stateEventTimer) clearTimeout(stateEventTimer);
+    stateEventTimer = setTimeout(() => {
+      stateEventTimer = null;
+      try {
+        const r = solve(true);
+        const detail = {
+          at: performance.now(),
+          state: {
+            n1: state.n1, h: state.h, ma: state.ma, t4: state.t4,
+            model: state.model, fault: state.fault,
+            severity: state.severity, selected: state.selected
+          },
+          result: {
+            F: r.F, egt: r.egt, sfc: r.sfc,
+            smHpc: r.smHpc, smFan: r.smFan, mf: r.mf,
+            stations: r.stations || null
+          },
+          alerts: (r.alerts || []).map((a) => (typeof a === 'string' ? a : a.text))
+        };
+        window.dispatchEvent(new CustomEvent('aero:state', { detail: detail }));
+      } catch (e) {
+        // 没有监听者、或浏览器不支持 CustomEvent 时静默跳过，绝不影响主流程
+      }
+    }, STATE_EVENT_MS);
+  }
+
   function setState(patch, opts = {}) {
     Object.assign(state, patch);
     $('n1').value = state.n1;
@@ -986,6 +1021,7 @@
     if (!opts.silent) {
       // 3D 选择的部件卡片同步
     }
+    emitState();          // 状态变了就广播（120ms 内多次变化只发一次）
   }
 
   const EXTRA_DEFAULTS = { deltaISA: 0, bprScale: 1, etaFan: 1, etaComp: 1, etaTurb: 1 };
@@ -1025,6 +1061,7 @@
       $('t4').value = state.t4;
       updateUI();
       if (k < 1) requestAnimationFrame(step);
+      else emitState();          // 过渡结束再广播一次，别让监听者收到一堆中间值
     })();
   }
 
@@ -1305,8 +1342,8 @@
     ];
     sliders.forEach(([id, key, conv]) => {
       $(id).addEventListener('input', (e) => {
-        state[key] = conv(e.target.value);
-        updateUI();
+        // 走 setState 而不是直接改 state：这样拖滑杆也会广播 aero:state
+        setState({ [key]: conv(e.target.value) });
       });
     });
 
@@ -1552,6 +1589,7 @@
       applyPreset('bird');
       state.severity = clamp(typeof severity === 'number' ? severity : 1, 0, 1);
       updateUI();
+      emitState();
       return { ok: true, fault: 'bird_strike', severity: state.severity };
     },
 
