@@ -644,6 +644,13 @@ input[type="range"]::-moz-range-thumb {
   min-height: 15px;
 }
 .bench-out b { color: #9de5ff; font-weight: 600; }
+.geometry-output { display: block; white-space: pre-line; }
+#geometryLab summary { cursor: pointer; margin-bottom: 0.65rem; }
+#geometryLab p { font-size: 0.8rem; line-height: 1.45; }
+#geometryLab .sliders { margin-top: 0.65rem; }
+.duct-diagram { position: relative; height: 24px; margin: 6px 12px; }
+.duct-reference { position: absolute; left: 0; top: 0; width: 50%; height: 100%; border-right: 1px dashed #c4d4e4; }
+.duct-span { position: absolute; left: 0; top: 6px; width: 50%; height: 12px; border: 1px solid #73e2ff; border-right-width: 4px; background: #244761; }
 
 /* ---------- footer ---------- */
 

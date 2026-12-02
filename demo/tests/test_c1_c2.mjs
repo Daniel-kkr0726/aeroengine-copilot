@@ -9,9 +9,10 @@ import path from 'node:path';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 // 1. Load surrogate + sim
 const simSandbox = { window: {}, globalThis: {} };
@@ -135,4 +136,59 @@ assert.equal(narratorLog.length, beforeLen + 1);
 assert.ok(narratorLog[narratorLog.length - 1].html.includes('kN'));
 console.log('[PASS] 4. C2 aero:narrate:request offline path renders immediately with real sim numbers');
 
-console.log('\nALL 4 ROLE-C1/C2 LLM STATE & SYNC CHECKS PASSED.');
+// --- Test 5: geometry and a zero-strength preset do not activate a fault ---
+currentState = { n1: 85, h: 0, ma: 0.25, t4: 1880, fanD: 1.08, model: 'cycle', fault: false, severity: 1 };
+const resized = LLM.narrateState();
+assert.equal(resized.condition.fanD, 1.08);
+assert.equal(resized.condition.fault, null);
+assert.match(LLM.buildStateBlock(), /风扇直径倍率=1\.08/);
+assert.match(LLM.buildStateBlock(), /未注入故障/);
+mockWin.dispatchEvent({ type: 'aero:narrate:request' });
+assert.match(narratorLog.at(-1).html, /风扇直径为基准的 1\.08 倍.*未注入模拟故障/);
+currentState.fault = true;
+currentState.severity = 0;
+assert.equal(LLM.narrateState().condition.fault, null);
+currentState.severity = 1;
+assert.equal(LLM.narrateState().condition.fault, 'bird_strike');
+console.log('[PASS] 5. Fan diameter and the effective bird-strike state are independent');
+
+// --- Test 6: a resized healthy fan can still request online narration ---
+currentState.fault = false;
+currentState.severity = 0;
+listeners['aero:narrate:request'] = [];
+listeners['aero:state'] = [];
+sandbox.localStorage.getItem = () => JSON.stringify({
+  enabled: true, base: 'https://example.invalid', key: 'test-key-for-local-mock', model: 'mock'
+});
+vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'assets', 'llm.js'), 'utf8'), sandbox);
+const onlineNarrate = listeners['aero:narrate:request'][0];
+const requestCount = fetchCount;
+await onlineNarrate();
+assert.equal(fetchCount, requestCount + 1);
+assert.match(lastFetchBody.messages[1].content, /风扇直径倍率=1\.08/);
+assert.equal(narratorLog.at(-1).meta.src, 'llm');
+
+mockWin.dispatchEvent({ type: 'aero:state', detail: { state: { ...currentState }, result: liveResult(), alerts: [] } });
+await new Promise(resolve => setTimeout(resolve, 90));
+assert.equal(narratorLog.at(-1).meta.src, 'llm', 'The sync event must not overwrite narration of the same state');
+
+const onlineLLM = mockWin.AERO_LLM;
+assert.equal(await onlineLLM.requestPartNarration('fan', liveResult()), '在线测试播报完成。');
+sandbox.fetch = async () => ({
+  ok: true,
+  text: async () => JSON.stringify({ choices: [{ message: { content: '风扇遭受了鸟击。' } }] }),
+});
+await onlineNarrate();
+assert.equal(narratorLog.at(-1).meta.src, 'offline');
+assert.match(narratorLog.at(-1).html, /未注入模拟故障/);
+await assert.rejects(onlineLLM.requestPartNarration('fan', liveResult()), /可用的部件讲解/);
+
+sandbox.fetch = async () => ({
+  ok: false, status: 503, text: async () => 'unavailable'
+});
+await onlineNarrate();
+assert.equal(narratorLog.at(-1).meta.src, 'offline');
+assert.match(narratorLog.at(-1).html, /在线讲解暂不可用.*模型服务端异常/);
+console.log('[PASS] 6. Resized fan online narration, sync, and safe local fallback');
+
+console.log('\nALL 6 ROLE-C1/C2 LLM STATE & SYNC CHECKS PASSED.');

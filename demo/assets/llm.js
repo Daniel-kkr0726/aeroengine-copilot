@@ -19,7 +19,7 @@
   'use strict';
 
   var CFG_KEY = 'aero.llm.cfg.v1';
-  var TIMEOUT_MS = 12000;      // 单次请求上限（讲解生成比探活慢，不能用 3 s）
+  var TIMEOUT_MS = 12000;      // 单次请求上限
   var HEALTH_MS = 4000;        // 设置窗里「测试连接」的上限
   var MAX_TOOL_ROUNDS = 8;     // 每轮对话最多执行几批工具
   var HISTORY_TURNS = 6;       // 保留最近 6 轮对话
@@ -44,7 +44,7 @@
     fan: '风扇', lpc: '低压压气机', combustor: '燃烧室', hpt: '高压涡轮', nozzle: '喷管'
   };
   var PART_NARRATION_FOCUS = {
-    fan: '发生模拟鸟击时，优先解释已给出的鸟击设定强度和风扇喘振裕度下降这一局部影响。按 fanSurgeWarning 如实说明风扇喘振告警状态。该告警在裕度低于下限时触发。',
+    fan: '说明当前风扇直径倍率与进气作用。按 fanSurgeWarning 如实说明风扇喘振告警状态。该告警在裕度低于下限时触发。',
     lpc: '关注压缩作用和当前压比。总压比与高压压气机裕度不可当作低压压气机的局部测量。',
     combustor: '关注燃油流量、T4 与燃烧室热负荷。排气温度 EGT 是不同测站的读数。',
     hpt: '关注涡轮前后温度与热负荷。不能从截面气温推断叶片实际温度或损伤。',
@@ -138,12 +138,12 @@
       var r = UI.getResult();
       return {
         ok: true,
-        condition: { n1: n1(st.n1), h: n1(st.h), ma: n1(st.ma), t4: n1(st.t4) },
+        condition: { n1: n1(st.n1), h: n1(st.h), ma: n1(st.ma), t4: n1(st.t4), fanD: st.fanD },
         fault: r.fault || null,
         severity: r.severity,
         faultImpact: r.faultImpact || null,
         alerts: r.alerts || [],
-        model: st.model,
+        model: r.model,
         performance: { F_kN: n1(r.F), egt_C: n1(r.egt), sfc: n1(r.sfc), smHpc_pct: n1(r.smHpc), smFan_pct: n1(r.smFan) },
         limits: { egt_redline_C: 950, sm_warn_pct: 10 },
         envelope: { n1: [20, 100], h: [0, 11000], ma: [0, 0.85], t4: [1600, 1950] }
@@ -158,6 +158,7 @@
       if (a.h !== undefined || a.alt !== undefined) args.h = (a.h !== undefined ? a.h : a.alt);
       if (a.ma !== undefined || a.mach !== undefined) args.ma = (a.ma !== undefined ? a.ma : a.mach);
       if (a.t4 !== undefined) args.t4 = a.t4;
+      if (a.fanD !== undefined) args.fanD = a.fanD;
       if (!Object.keys(args).length) return { ok: false, error: '没有给出任何工况参数' };
       var res = UI.setCondition(args);
       if (!res.ok) return res;
@@ -218,6 +219,10 @@
     run_simulation: function (a) {
       var UI = window.ENGINE_UI;
       if (!UI) return { ok: false, error: 'ENGINE_UI 未加载' };
+      if (a && a.fanD !== undefined &&
+          (!Number.isFinite(a.fanD) || a.fanD < 0.90 || a.fanD > 1.10)) {
+        return { ok: false, error: '风扇直径须为基准的 0.90—1.10 倍' };
+      }
       var preview = !!(a && Object.keys(a).length);
       var r = UI.runSimulation(preview ? Object.assign({}, UI.getState(), a) : null);
       if (!r || r.ok === false) return { ok: false, error: (r && r.error) || '求解失败' };
@@ -309,7 +314,7 @@
   };
 
   function pickCond(i) {
-    return { n1: i.n1, h: i.h, ma: i.ma, t4: i.t4 };
+    return { n1: i.n1, h: i.h, ma: i.ma, t4: i.t4, fanD: i.fanD };
   }
 
   // OpenAI 兼容的 tools schema
@@ -320,7 +325,8 @@
       n1: num('油门/低压转速 N1，百分比，20—100'),
       h: num('高度，米，0—11000'),
       ma: num('马赫数，0—0.85'),
-      t4: num('涡轮前温度设定，K，1600—1950')
+      t4: num('涡轮前温度设定，K，1600—1950'),
+      fanD: num('几何实验的风扇直径相对基准的绝对倍率，0.90—1.10')
     }),
     fn('adjust_condition', '在当前工况上做相对调整，返回调整前后的性能差（diff）。观众说"马力大一点""再热一点""稍微收油门"时用这个，不要自己算。', {
       deltaN1: num('转速增量(%)，如 +5'),
@@ -333,7 +339,8 @@
       step: num('试探步长，可不填')
     }),
     fn('run_simulation', '按给定工况精确求解一次，返回全部性能数值。不给参数就按当前工况算。', {
-      n1: num('转速 %'), h: num('高度 m'), ma: num('马赫数'), t4: num('T4 K')
+      n1: num('转速 %'), h: num('高度 m'), ma: num('马赫数'), t4: num('T4 K'),
+      fanD: num('试算风扇直径相对基准的倍率，0.90—1.10')
     }),
     fn('highlight_part', '在 3D 模型上高亮某个部件。', {
       part: str('部件', PART_LIST)
@@ -379,6 +386,7 @@
     '7. 涉及超温或喘振时，必须报出当前裕度数值。',
     '8. 区分模拟故障与阈值告警。在教学模型里，喘振裕度低于下限才触发对应告警，已注入故障可以和未触发某项告警同时成立。',
     '9. 只处理教学仿真。用户问原理时调用 explain，问当前工况时调用 get_engine_state。不要冒充真机操作或提供真实执行指令。',
+    '10. fanD 是几何设定。当前故障只按仿真返回的 fault 字段报告，不能从直径、流量或推力变化推断鸟击。查询状态不调用 inject_fault。',
     HIGHLIGHT_GUIDANCE,
     '',
     '【风格】像一个热练的试车台工程师：短、准、有数。'
@@ -395,7 +403,7 @@
   var prevSnapshot = null;
   var narratorTimer = null;
   var narratorBusy = false;
-  var NARRATE_TIMEOUT_MS = 3000; // 播报窗口 3 秒快速超时回落离线
+  var narratorOnlineState = null;
 
   function readLiveSnapshot(explicit) {
     if (explicit && explicit.state && explicit.result) return explicit;
@@ -419,8 +427,8 @@
     var snap = readLiveSnapshot(snapInput);
     if (!snap || !snap.state || !snap.result) return '';
     var st = snap.state, r = snap.result;
-    var faultActive = st.fault && st.severity !== 0;
-    var faultStr = faultActive ? ('模拟鸟击（设定强度 ' + (st.severity != null ? st.severity : 1) + ' / 1）') : '未注入故障';
+    var faultActive = r.fault === 'bird_strike';
+    var faultStr = faultActive ? ('模拟鸟击（设定强度 ' + r.severity + ' / 1）') : '未注入故障';
     var lines = [
       '【当前硬件状态（唯一数字来源，严禁编造或估算未出现的数字）】',
       '工况：N1=' + n1(st.n1) + '%，高度=' + n1(st.h) + ' m，马赫=' + n1(st.ma) + '，T4设定=' + n1(st.t4) + ' K，状态=' + faultStr + '，内核=' + (r.model || st.model || 'surrogate'),
@@ -429,7 +437,8 @@
     if (r.stations && (r.stations.t3C != null || r.stations.t4C != null)) {
       lines.push('截面温度：T3=' + r.stations.t3C + ' °C，T4=' + r.stations.t4C + ' °C，T45=' + r.stations.t45C + ' °C，T5=' + r.stations.t5C + ' °C');
     }
-    if (r.faultImpact && r.faultImpact.targetPart === 'fan') {
+    lines.push('几何设定：风扇直径倍率=' + (st.fanD ?? 1));
+    if (faultActive && r.faultImpact && r.faultImpact.targetPart === 'fan') {
       lines.push('模拟鸟击的局部影响：风扇喘振裕度下降 ' + n1(r.faultImpact.fanSurgeMarginLossPctPoints) + ' 个百分点。');
     }
     if (Array.isArray(snap.alerts)) {
@@ -443,7 +452,7 @@
     var snap = readLiveSnapshot(snapInput);
     if (!snap || !snap.state || !snap.result) return { ok: false, error: '当前无可用仿真状态' };
     var st = snap.state, r = snap.result;
-    var faultActive = st.fault && st.severity !== 0;
+    var faultActive = r.fault === 'bird_strike';
     var egtHead = n1(950 - r.egt);
     var smFanHead = n1(r.smFan - 10);
     var smHpcHead = n1(r.smHpc - 10);
@@ -455,7 +464,8 @@
       if (Math.abs((st.h || 0) - (ps.h || 0)) >= 50) changed.push('高度 ' + n1(ps.h) + '→' + n1(st.h) + ' m');
       if (Math.abs((st.ma || 0) - (ps.ma || 0)) >= 0.01) changed.push('马赫 ' + n1(ps.ma) + '→' + n1(st.ma));
       if (Math.abs((st.t4 || 0) - (ps.t4 || 0)) >= 5) changed.push('T4 ' + n1(ps.t4) + '→' + n1(st.t4) + ' K');
-      if (Boolean(faultActive) !== Boolean(ps.fault && ps.severity !== 0)) changed.push(faultActive ? '注入鸟击故障' : '故障已清除');
+      if ((st.fanD ?? 1) !== (ps.fanD ?? 1)) changed.push('风扇直径 ' + (ps.fanD ?? 1) + '×→' + (st.fanD ?? 1) + '×');
+      if (faultActive !== (pr.fault === 'bird_strike')) changed.push(faultActive ? '注入鸟击故障' : '故障已清除');
       if (Math.abs((r.F || 0) - (pr.F || 0)) >= 0.5) changed.push('推力 ' + (r.F > pr.F ? '+' : '') + n1(r.F - pr.F) + ' kN');
     }
 
@@ -483,7 +493,8 @@
 
     return {
       ok: true,
-      condition: { n1: n1(st.n1), h: n1(st.h), ma: n1(st.ma), t4: n1(st.t4), fault: faultActive || null, model: r.model || st.model || 'surrogate' },
+      condition: { n1: n1(st.n1), h: n1(st.h), ma: n1(st.ma), t4: n1(st.t4), fanD: st.fanD ?? 1, fault: r.fault || null, model: r.model || st.model || 'surrogate' },
+      severity: r.severity ?? 0,
       performance: { F_kN: n1(r.F), egt_C: n1(r.egt), sfc: n1(r.sfc), smHpc_pct: n1(r.smHpc), smFan_pct: n1(r.smFan) },
       stations: r.stations || null,
       changed: changed,
@@ -513,16 +524,33 @@
     } else {
       head = '当前工况平稳：';
     }
+    if (c.fanD !== 1) {
+      head += '风扇直径为基准的 ' + c.fanD + ' 倍。' + (c.fault ? '' : '当前未注入模拟故障。');
+    }
     var body = 'N1 ' + c.n1 + '%、高度 ' + c.h + ' m、Ma ' + c.ma + '，推力 <span class="num">' + p.F_kN + ' kN</span>，EGT <span class="num">' + p.egt_C + ' °C</span>（距红线 ' + h.egt + ' °C），喘振裕度 HPC <span class="num">' + p.smHpc_pct + '%</span> / 风扇 <span class="num">' + p.smFan_pct + '%</span>。';
     var tail = fact.hints && fact.hints.length ? ' ' + esc(fact.hints[0]) + '。' : '';
     return '<p>' + head + body + tail + '</p>';
   }
 
+  function narrationStateKey(fact) {
+    return JSON.stringify([fact.condition, fact.severity, fact.performance, fact.stations]);
+  }
+
+  function readNarrationText(data, fault) {
+    var content = data?.choices?.[0]?.message?.content;
+    var text = typeof content === 'string' ? content.trim() : '';
+    // 无故障时，含鸟击或损伤描述的文案交给本地播报替代。
+    if (fault !== 'bird_strike' && /鸟击|撞鸟|吸鸟|鸟撞|鸟类撞击|bird\s*strike|异物(?:撞击|吸入)|(?:风扇|叶片).{0,8}(?:受损|损伤|断裂|故障)/i.test(text)) return '';
+    return text;
+  }
+
   function refreshNarratorOffline(snap) {
     var nar = window.AERO_NARRATOR;
-    if (!nar || typeof nar.render !== 'function') return;
+    if (narratorBusy || !nar || typeof nar.render !== 'function') return;
     if (typeof nar.isOpen === 'function' && !nar.isOpen()) return;
     var fact = buildNarrationFact(snap);
+    if (narratorOnlineState === narrationStateKey(fact)) return;
+    narratorOnlineState = null;
     nar.render(formatOfflineNarration(fact), { src: 'offline', calls: ['narrate_state'] });
   }
 
@@ -539,44 +567,46 @@
     }, 60);
   }
 
-  // C2：监听 B5 播报窗口「让 AI 讲一下」按钮事件（用户显式点击才调 1 次在线 API，3 秒回落离线）
-  function onNarrateRequest() {
+  // 只有用户点击会调用在线 API，后台状态同步继续使用本地播报。
+  async function onNarrateRequest() {
     var nar = window.AERO_NARRATOR;
+    if (!nar || typeof nar.render !== 'function' || narratorBusy) return;
     var fact = buildNarrationFact();
-    if (nar && typeof nar.open === 'function') nar.open();
-    if (!isOnline()) {
-      if (nar && typeof nar.render === 'function') {
-        nar.render(formatOfflineNarration(fact), { src: 'offline', calls: ['narrate_state'] });
-      }
+    if (typeof nar.open === 'function') nar.open();
+    narratorOnlineState = null;
+    if (!isOnline() || !fact.ok) {
+      nar.render(formatOfflineNarration(fact), { src: 'offline', calls: ['narrate_state'] });
       return;
     }
-    if (narratorBusy) return;
     narratorBusy = true;
-    if (nar && typeof nar.busy === 'function') nar.busy(true);
+    if (typeof nar.busy === 'function') nar.busy(true);
 
+    var requestedState = narrationStateKey(fact);
     var stateBlock = buildStateBlock();
     var msgs = [
       { role: 'system', content: SYSTEM_PROMPT },
       { role: 'system', content: stateBlock },
-      { role: 'user', content: '请只根据当前硬件状态和以下结构化事实，用 2—3 句中文向观众播报此刻发动机状态与安全余量，不要调用工具：' + JSON.stringify(fact) }
+      { role: 'user', content: '请根据以下结构化事实，用 2—3 句中文播报工况、几何设定和安全余量。fault 为 null 时省略模拟故障描述。不要调用工具：' + JSON.stringify(fact) }
     ];
 
-    chat(msgs, NARRATE_TIMEOUT_MS, true).then(function (data) {
-      var msg = data && data.choices && data.choices[0] && data.choices[0].message;
-      var txt = msg && (msg.content || '').trim();
-      narratorBusy = false;
-      if (nar && typeof nar.busy === 'function') nar.busy(false);
-      if (nar && typeof nar.render === 'function') {
-        if (txt) nar.render(renderRich(txt), { src: 'llm', model: CFG.model, calls: ['narrate_state'] });
-        else nar.render(formatOfflineNarration(fact), { src: 'offline', calls: ['narrate_state'] });
+    try {
+      var data = await chat(msgs, TIMEOUT_MS, true);
+      var current = buildNarrationFact();
+      var text = readNarrationText(data, fact.condition.fault);
+      if (text && current.ok && narrationStateKey(current) === requestedState) {
+        nar.render(renderRich(text), { src: 'llm', model: CFG.model, calls: ['narrate_state'] });
+        narratorOnlineState = requestedState;
+        return;
       }
-    }).catch(function () {
+      nar.render(formatOfflineNarration(current), { src: 'offline', calls: ['narrate_state'] });
+    } catch (error) {
+      nar.render(formatOfflineNarration(buildNarrationFact()) +
+        '<p class="muted">在线讲解暂不可用（' + esc(describeError(error)) + '）。</p>',
+        { src: 'offline', calls: ['narrate_state'] });
+    } finally {
       narratorBusy = false;
-      if (nar && typeof nar.busy === 'function') nar.busy(false);
-      if (nar && typeof nar.render === 'function') {
-        nar.render(formatOfflineNarration(fact), { src: 'offline', calls: ['narrate_state'] });
-      }
-    });
+      if (typeof nar.busy === 'function') nar.busy(false);
+    }
   }
 
   // ============================ 会话渲染 ============================
@@ -729,16 +759,17 @@
     var data = await chat([
       {
         role: 'system',
-        content: '你是涡扇发动机教学演示的讲解员。只依据给出的教学仿真状态，用两句简短中文先讲当前部件发生了什么，再解释有依据的风险或告警。按仿真给出的告警状态描述，只说明当前部件对应的告警。模拟故障与阈值告警是两类状态。鸟击强度是仿真设定，裕度下降是模型计算的影响。集中解释模型提供的变化，不罗列未建模的数据或推断实际叶片损伤。读数由卡片单独展示，无需复述具体数值。不要诊断真机或提供操作处置建议。' + HIGHLIGHT_GUIDANCE
+        content: '你是涡扇发动机教学演示的讲解员。只依据给出的教学仿真状态，用两句简短中文讲解当前部件及其告警。fanD 是风扇直径倍率。故障以 fault 字段为准，fault 为空时只讲当前工况和几何设定。' +
+          (result.fault === 'bird_strike' ? '模拟鸟击强度是仿真设定，裕度下降是模型计算的影响。' : '') +
+          '读数由卡片单独展示，无需复述具体数值。不要推断实际叶片损伤，也不要提供真机操作处置建议。' + HIGHLIGHT_GUIDANCE
       },
       {
         role: 'user',
         content: '当前部件：' + PART_ALIAS[part] + '。' + PART_NARRATION_FOCUS[part] + '\n当前教学仿真：' + JSON.stringify(facts)
       }
     ], TIMEOUT_MS, true);
-    var content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
-    var text = typeof content === 'string' ? content.trim() : '';
-    if (!text) throw new Error('模型未返回部件讲解');
+    var text = readNarrationText(data, result.fault);
+    if (!text) throw new Error('模型未返回可用的部件讲解');
     return text;
   }
 
@@ -764,7 +795,8 @@
   }
 
   var CONDITION_FIELDS = [
-    ['n1', 'N1', 0, '%'], ['h', '高度', 0, ' m'], ['ma', '马赫数', 2, ''], ['t4', 'T4', 0, ' K']
+    ['n1', 'N1', 0, '%'], ['h', '高度', 0, ' m'], ['ma', '马赫数', 2, ''], ['t4', 'T4', 0, ' K'],
+    ['fanD', '风扇直径', 2, '×']
   ];
   var MUTATION_TOOLS = { set_condition: true, adjust_condition: true, inject_fault: true };
   var TOOL_LABELS = {
@@ -780,7 +812,9 @@
   }
 
   function formatCondition(inputs) {
-    return CONDITION_FIELDS.map(function (field) {
+    return CONDITION_FIELDS.filter(function (field) {
+      return Number.isFinite(inputs[field[0]]);
+    }).map(function (field) {
       return field[1] + ' ' + inputs[field[0]].toFixed(field[2]) + field[3];
     }).join('，');
   }
@@ -834,7 +868,7 @@
       lines.push('**当前仿真读数** · 推力 ' + r.F.toFixed(1) + ' kN，EGT ' + r.egt.toFixed(0) +
         ' °C，SFC ' + r.sfc.toFixed(1) + ' kg/(kN·h)，HPC 喘振裕度 ' + r.smHpc.toFixed(1) +
         '%，风扇喘振裕度 ' + r.smFan.toFixed(1) + '%。');
-      if (r.fault) lines.push('**模拟鸟击仍生效** · 设定强度 ' + r.severity + ' / 1。');
+      if (r.fault === 'bird_strike') lines.push('**模拟鸟击仍生效** · 设定强度 ' + r.severity + ' / 1。');
       if (r.alerts.length) lines.push('**当前阈值告警** · ' + r.alerts.map(function (alert) { return alert.text; }).join('；') + '。');
     }
     return lines.join('\n');
@@ -876,6 +910,8 @@
             var out;
             if (!impl) {
               out = { ok: false, error: '未授权的技能：' + name };
+            } else if (name === 'inject_fault' && !/鸟击|撞鸟|吸鸟|鸟撞|bird\s*strike/i.test(text)) {
+              out = { ok: false, error: '需要用户明确提出鸟击演示' };
             } else {
               try { out = impl(args); }
               catch (e) { out = { ok: false, error: '技能执行异常：' + (e && e.message) }; }

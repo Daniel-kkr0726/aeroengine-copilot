@@ -195,6 +195,34 @@
         <button data-preset="reset">复位</button>
       </div>
 
+      <details id="geometryLab" class="bench">
+        <summary>几何实验</summary>
+        <div class="sliders">
+          <label for="fanDiameter">
+            <span>风扇直径 <output id="fanDiameterValue" for="fanDiameter">1.00×</output></span>
+            <input id="fanDiameter" type="range" min="0.90" max="1.10" step="0.01" value="1">
+          </label>
+        </div>
+        <div>
+          <button id="fanExample" type="button">示例：直径 +8%</button>
+          <button id="fanRestore" type="button">恢复直径</button>
+        </div>
+        <p>青色圆环表示原直径。使用同一 0D 循环比较两个尺寸，固定当前工况、涵道比和部件效率。</p>
+        <output id="fanComparison" class="bench-out geometry-output" for="fanDiameter"></output>
+        <div class="sliders">
+          <label for="ductLength">
+            <span>连接流道长度 <output id="ductLengthValue" for="ductLength">1.00 m</output></span>
+            <input id="ductLength" type="range" min="0.50" max="2" step="0.01" value="1">
+          </label>
+        </div>
+        <div class="duct-diagram" aria-hidden="true">
+          <div class="duct-reference"></div>
+          <div id="ductSpan" class="duct-span"></div>
+        </div>
+        <button id="ductRestore" type="button">恢复流道长度</button>
+        <p>固定截面与入口流动条件，观察移动下游端后这段流道的压降。</p>
+        <output id="ductLoss" class="bench-out geometry-output" for="ductLength"></output>
+      </details>
       <div class="bench">
         <button id="benchBtn">测一下：循环 vs 代理</button>
         <div class="bench-out" id="benchOut">点一下，现场测单点耗时与加速比</div>

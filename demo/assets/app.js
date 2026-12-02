@@ -14,7 +14,7 @@
 
   const state = {
     n1: 85, h: 0, ma: 0.25, t4: 1880,
-    deltaISA: 0, bprScale: 1.0, etaFan: 1.0, etaComp: 1.0, etaTurb: 1.0,
+    deltaISA: 0, bprScale: 1.0, fanD: 1.0, etaFan: 1.0, etaComp: 1.0, etaTurb: 1.0,
     model: 'surrogate',       // 'surrogate' | 'cycle'
     fault: false,
     severity: 1.0,
@@ -27,7 +27,7 @@
 
   function vals() { return [state.n1, state.h, state.ma, state.t4]; }
 
-  function solve(withFault = true) {
+  function solve(withFault = true, fanD = state.fanD, model = state.model) {
     return SIM.runSimulation({
       n1: state.n1,
       h: state.h,
@@ -35,10 +35,11 @@
       t4: state.t4,
       deltaISA: state.deltaISA,
       bprScale: state.bprScale,
+      fanD,
       etaFan: state.etaFan,
       etaComp: state.etaComp,
       etaTurb: state.etaTurb,
-      model: state.model,
+      model,
       fault: withFault && state.fault ? 'bird_strike' : false,
       severity: withFault && state.fault ? state.severity : 0
     });
@@ -70,6 +71,7 @@
       t4: state.t4,
       deltaISA: state.deltaISA,
       bprScale: state.bprScale,
+      fanD: state.fanD,
       etaFan: state.etaFan,
       etaComp: state.etaComp,
       etaTurb: state.etaTurb,
@@ -185,7 +187,7 @@
   // 5. 3D 场景
   // ============================================================
 
-  let scene, camera, renderer, engineRoot, clipPlane;
+  let scene, camera, renderer, engineRoot, clipPlane, fanReference;
   let parts = {};
   let partMeshes = [];
   let labels = {};
@@ -575,6 +577,14 @@
     }
     blades.instanceMatrix.needsUpdate = true;
     fan.add(register(blades));
+    fanReference = new THREE.Mesh(
+      new THREE.TorusGeometry(0.72, 0.009, 8, 64),
+      new THREE.MeshBasicMaterial({ color: 0x73e2ff, transparent: true, opacity: 0.72 })
+    );
+    fanReference.rotation.y = Math.PI / 2;
+    fanReference.position.x = -2.45;
+    fanReference.visible = false;
+    fan.add(fanReference);
 
     // 机匣法兰（分段感）
     [[-1.95, 0.58], [-0.55, 0.57], [0.66, 0.62], [1.7, 0.6]].forEach(([x, r]) => {
@@ -761,7 +771,7 @@
     engineRoot.position.y = 0.1;
   }
 
-  const PART_NARRATION_STORAGE_KEY = 'aero.part-narration.v2';
+  const PART_NARRATION_STORAGE_KEY = 'aero.part-narration.v3';
   const PART_NARRATION_CACHE_SIZE = 60;
   const partNarrationCache = loadPartNarrationCache();
   const partNarrationRequests = new Set();
@@ -847,7 +857,10 @@
       return;
     }
 
-    const intro = PART_META[part].desc;
+    const intro = part === 'fan' && result.inputs.fanD !== 1 && !result.fault
+      ? '风扇直径已调整为基准的 ' + fmt(result.inputs.fanD, 2) +
+        ' 倍。当前教学模型按进气面积缩放流量，模拟故障状态为未注入。'
+      : PART_META[part].desc;
     if (partNarrationRequests.has(key)) {
       showPartNarration(intro, '正在生成当前工况讲解…');
       return;
@@ -867,7 +880,7 @@
       if (visiblePartNarrationKey === key) showPartNarration(text, 'AI 工况讲解 · 已缓存', true);
     }).catch(() => {
       if (visiblePartNarrationKey === key) {
-        showPartNarration(intro, '在线讲解暂不可用，点击部件可重试');
+        showPartNarration(intro, '本地讲解 · 在线讲解暂不可用，点击部件可重试');
       }
     }).finally(() => partNarrationRequests.delete(key));
   }
@@ -1055,6 +1068,27 @@
   // 6. 读数、滑杆、预设
   // ============================================================
 
+  function updateFanExperiment() {
+    const diameter = state.fanD;
+    $('fanDiameter').value = diameter;
+    $('fanDiameterValue').textContent = fmt(diameter, 2) + '×';
+    if (parts.fan) {
+      parts.fan.scale.set(1, diameter, diameter);
+      fanReference.scale.set(1 / diameter, 1 / diameter, 1);
+      fanReference.visible = diameter !== 1;
+    }
+    if (!$('geometryLab').open) return;
+    const before = solve(true, 1, 'cycle');
+    const after = solve(true, diameter, 'cycle');
+    $('fanComparison').textContent = [
+      '基准直径 → 当前直径',
+      '推力 ' + fmt(before.F, 2) + ' → ' + fmt(after.F, 2) + ' kN',
+      '燃油流量 ' + fmt(before.mf, 3) + ' → ' + fmt(after.mf, 3) + ' kg/s',
+      '单位推力耗油率 ' + fmt(before.sfc, 2) + ' → ' + fmt(after.sfc, 2) + ' kg/(kN·h)',
+      '排气温度 ' + fmt(before.egt, 2) + ' → ' + fmt(after.egt, 2) + ' °C'
+    ].join('\n');
+  }
+
   function updateUI() {
     const r = solve(true);
     $('vN1').textContent = fmt(state.n1, 0) + '%';
@@ -1079,6 +1113,7 @@
     });
 
     redrawCharts();
+    updateFanExperiment();
     if (state.selected) renderPartCard(state.selected, r);
   }
 
@@ -1100,11 +1135,12 @@
           at: performance.now(),
           state: {
             n1: state.n1, h: state.h, ma: state.ma, t4: state.t4,
-            model: state.model, fault: state.fault,
+            fanD: state.fanD, model: r.model, fault: state.fault,
             severity: state.severity, selected: state.selected
           },
           result: {
-            F: r.F, egt: r.egt, sfc: r.sfc,
+            F: r.F, egt: r.egt, sfc: r.sfc, fault: r.fault, severity: r.severity,
+            faultImpact: r.faultImpact || null,
             smHpc: r.smHpc, smFan: r.smFan, mf: r.mf,
             stations: r.stations || null
           },
@@ -1144,7 +1180,7 @@
       highlight('fan');
       return 'bird';
     }
-    setState(Object.assign({}, EXTRA_DEFAULTS, presets[name]));
+    setState(Object.assign({}, EXTRA_DEFAULTS, name === 'reset' ? { fanD: 1 } : {}, presets[name]));
     return name;
   }
 
@@ -1362,6 +1398,30 @@
 
   function ask(text) {
     if (!text) return;
+    const asksFaultStatus = /(?:是否|是不是|有没有|有无|正在|已经|当前|现在|刚才).*(?:鸟击|撞鸟)|(?:鸟击|撞鸟).*(?:了吗|了么|发生了没)/.test(text);
+    const asksGeometryAndFault = /风扇.*(?:直径|大小|尺寸)/.test(text) && /鸟击|撞鸟/.test(text);
+    const requestsFaultDemo = /(?:^|[，,。；;])\s*(?:请|帮我|给我|现在|再)*(?:模拟|注入|演示|复现|触发).*(?:鸟击|撞鸟)/.test(text);
+    if ((asksFaultStatus || asksGeometryAndFault) && !requestsFaultDemo) {
+      const fault = solve().fault;
+      addMsg('user', text.replace(/[<>&]/g, s => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[s])));
+      addMsg('bot', fault === 'bird_strike' ? '当前已注入模拟鸟击。' : '当前仿真未注入鸟击。', {
+        calls: ['get_engine_state()']
+      });
+      return;
+    }
+    // 支持一条可离线演示的明确指令。其他请求仍走通用助手。
+    const resize = text.trim().match(/^(?:把|将)?风扇直径\s*(加大|增大|缩小|减小)\s*(\d+(?:\.\d+)?)\s*[%％][。！!]?$/);
+    if (resize) {
+      const sign = /加大|增大/.test(resize[1]) ? 1 : -1;
+      addMsg('user', text.replace(/[<>&]/g, s => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[s])));
+      const diameter = state.fanD * (1 + sign * Number(resize[2]) / 100);
+      const result = ENGINE_UI.setCondition({ fanD: Math.round(diameter * 100) / 100 });
+      const reply = result.ok
+        ? '风扇直径已设为基准的 ' + fmt(state.fanD, 2) + ' 倍。当前推力 ' + fmt(solve().F, 2) + ' kN。'
+        : '请输入 0.90—1.10 倍范围内的风扇直径。';
+      addMsg('bot', reply, { calls: result.ok ? ['set_condition(fanD)'] : [] });
+      return;
+    }
     // 统一入口：启用在线大模型时由 llm.js 接管，否则走本地规则引擎
     const L = window.AERO_LLM;
     if (L && L.handle(text)) return;
@@ -1415,6 +1475,27 @@
   // ============================================================
 
   function bindUI() {
+    $('geometryLab').addEventListener('toggle', updateFanExperiment);
+    $('fanDiameter').addEventListener('input', e => ENGINE_UI.setCondition({ fanD: Number(e.target.value) }));
+    $('fanExample').addEventListener('click', () => ENGINE_UI.setCondition({ fanD: 1.08 }));
+    $('fanRestore').addEventListener('click', () => ENGINE_UI.setCondition({ fanD: 1 }));
+    const ductLength = $('ductLength');
+    ductLength.addEventListener('input', updateDuctExperiment);
+    $('ductRestore').addEventListener('click', () => {
+      ductLength.value = ductLength.defaultValue;
+      updateDuctExperiment();
+    });
+    updateDuctExperiment();
+
+    function updateDuctExperiment() {
+      const length = Number(ductLength.value);
+      // Darcy–Weisbach：固定密度、平均流速、水力直径和 Darcy 摩擦因子。
+      const lossPerMeter = (0.02 / 0.20) * (1.2 * 30 ** 2 / 2);
+      $('ductLengthValue').textContent = fmt(length, 2) + ' m';
+      $('ductSpan').style.width = (length / Number(ductLength.max) * 100) + '%';
+      $('ductLoss').textContent = '基准压降 ' + fmt(lossPerMeter, 1) + ' Pa → 当前 ' +
+        fmt(length * lossPerMeter, 1) + ' Pa\n教学设定：ρ 1.2 kg/m³，流速 30 m/s，水力直径 0.20 m，摩擦因子 0.02。';
+    }
     // 图表画布注册
     document.querySelectorAll('canvas[data-chart]').forEach((c) => {
       chartCanvases[c.dataset.chart] = c;
@@ -1622,6 +1703,12 @@
       const a = args || {};
       const patch = {};
       const clamped = [];
+      if (a.fanD !== undefined) {
+        if (!Number.isFinite(a.fanD) || a.fanD < 0.90 || a.fanD > 1.10) {
+          return { ok: false, error: '风扇直径须为基准的 0.90—1.10 倍' };
+        }
+        patch.fanD = Math.round(a.fanD * 100) / 100;
+      }
       const EXTRA = {
         deltaISA: [-20, 30, 'ΔISA', ' °C'], bprScale: [0.6, 1.5, '涵道比倍率', '×'],
         etaFan: [0.75, 1.05, '风扇效率', '×'], etaComp: [0.75, 1.05, '压气机效率', '×'],
@@ -1653,9 +1740,13 @@
       }
       if (!Object.keys(patch).length) return { ok: false, error: 'no valid parameter' };
       setState(patch);
+      if (patch.fanD !== undefined) {
+        $('geometryLab').open = true;
+        updateFanExperiment();
+      }
       return {
         ok: true,
-        state: { n1: state.n1, h: state.h, ma: state.ma, t4: state.t4 },
+        state: { n1: state.n1, h: state.h, ma: state.ma, t4: state.t4, fanD: state.fanD },
         clamped
       };
     },
