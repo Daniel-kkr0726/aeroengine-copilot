@@ -123,7 +123,7 @@
   </section>
 
   <aside class="panel">
-    <section class="chat">
+    <section class="chat" id="engineAssistant">
       <header class="panel-head">
         <div>
           <h2>发动机助手</h2>
@@ -147,15 +147,20 @@
       </form>
     </section>
 
-    <section class="controls">
+    <div class="panel-divider" id="panelDivider" role="separator" aria-orientation="horizontal"
+         aria-label="调整发动机助手和工况台高度" aria-controls="engineAssistant operatingControls"
+         tabindex="0" title="上下拖动调整高度，也可使用方向键"></div>
+
+    <section class="controls" id="operatingControls">
       <div class="panel-head compact">
-        <h2>工况台</h2>
+        <h2 id="controlsTitle">工况台</h2>
         <div class="seg" id="modelSeg">
           <button data-model="surrogate" class="on">代理模型</button>
           <button data-model="cycle">0D 循环</button>
         </div>
       </div>
 
+      <div class="controls-scroll" role="region" aria-labelledby="controlsTitle" tabindex="0">
       <div class="sliders">
         <label>
           <span>油门 N1 <b id="vN1">85%</b></span>
@@ -194,6 +199,7 @@
         <button id="benchBtn">测一下：循环 vs 代理</button>
         <div class="bench-out" id="benchOut">点一下，现场测单点耗时与加速比</div>
       </div>
+      </div>
     </section>
   </aside>
 </main>
@@ -216,5 +222,6 @@
 <script src="assets/md.js"></script>
 <script src="assets/narrator.js"></script>
 <script src="assets/llm.js"></script>
+<script src="assets/panel_resize.js"></script>
 </body>
 </html>
