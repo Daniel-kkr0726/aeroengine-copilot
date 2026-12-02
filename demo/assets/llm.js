@@ -273,6 +273,13 @@
       return UI.nextStep();
     },
 
+    // C1：返回结构化状态事实（在线 LLM 与离线播报模板共用同一份数据源）
+    narrate_state: function () {
+      var fact = buildNarrationFact();
+      if (!fact.ok) return fact;
+      return fact;
+    },
+
     // 给模型「可引用的常识」，避免它自己去编原理
     explain: function (a) {
       var topic = String(a.topic || '').toLowerCase();
@@ -297,6 +304,7 @@
   // OpenAI 兼容的 tools schema
   var TOOL_SCHEMA = [
     fn('get_engine_state', '读取当前发动机工况与性能（推力/EGT/SFC/喘振裕度）。讲解前建议先调一次。', {}),
+    fn('narrate_state', '读取当前发动机结构化状态事实（风险等级、距红线/黄线余量、变化项与提示），用于基于真实状态讲解。', {}),
     fn('set_condition', '把工况设成指定绝对值。观众说"飞到一万米""油门给到 100%"时用。', {
       n1: num('油门/低压转速 N1，百分比，20—100'),
       h: num('高度，米，0—11000'),
@@ -366,6 +374,187 @@
   var busy = false;
   var lastError = '';
   var stats = { calls: 0, turns: 0, avgMs: 0 };
+
+  // ============================ C1 / C2：真实硬件状态块与实时同步 ============================
+  var lastSnapshot = null;
+  var prevSnapshot = null;
+  var narratorTimer = null;
+  var narratorBusy = false;
+  var NARRATE_TIMEOUT_MS = 3000; // 播报窗口 3 秒快速超时回落离线
+
+  function readLiveSnapshot(explicit) {
+    if (explicit && explicit.state && explicit.result) return explicit;
+    var UI = window.ENGINE_UI;
+    if (UI && typeof UI.getState === 'function' && typeof UI.getResult === 'function') {
+      var st = UI.getState();
+      var res = UI.getResult();
+      if (st && res) {
+        return {
+          at: typeof performance !== 'undefined' ? performance.now() : Date.now(),
+          state: st,
+          result: res,
+          alerts: (res.alerts || []).map(function (a) { return typeof a === 'string' ? a : a.text; })
+        };
+      }
+    }
+    return lastSnapshot;
+  }
+
+  function buildStateBlock(snapInput) {
+    var snap = readLiveSnapshot(snapInput);
+    if (!snap || !snap.state || !snap.result) return '';
+    var st = snap.state, r = snap.result;
+    var faultStr = st.fault ? ('鸟击故障（严重度 ' + n1(st.severity != null ? st.severity : 1) + '）') : '健康正常';
+    var lines = [
+      '【当前硬件状态（唯一数字来源，严禁编造或估算未出现的数字）】',
+      '工况：N1=' + n1(st.n1) + '%，高度=' + n1(st.h) + ' m，马赫=' + n1(st.ma) + '，T4设定=' + n1(st.t4) + ' K，状态=' + faultStr + '，内核=' + (r.model || st.model || 'surrogate'),
+      '性能：推力=' + n1(r.F) + ' kN，EGT=' + n1(r.egt) + ' °C（红线 950 °C），SFC=' + n1(r.sfc) + ' kg/(kN·h)，HPC喘振裕度=' + n1(r.smHpc) + '%，风扇裕度=' + n1(r.smFan) + '%（黄线 10%）'
+    ];
+    if (r.stations && (r.stations.t3C != null || r.stations.t4C != null)) {
+      lines.push('截面温度：T3=' + r.stations.t3C + ' °C，T4=' + r.stations.t4C + ' °C，T45=' + r.stations.t45C + ' °C，T5=' + r.stations.t5C + ' °C');
+    }
+    lines.push('硬约束：回复中出现的每个数字必须能在以上状态或工具返回中找到；找不到就先调工具。');
+    return lines.join('\n');
+  }
+
+  function buildNarrationFact(snapInput) {
+    var snap = readLiveSnapshot(snapInput);
+    if (!snap || !snap.state || !snap.result) return { ok: false, error: '当前无可用仿真状态' };
+    var st = snap.state, r = snap.result;
+    var egtHead = n1(950 - r.egt);
+    var smFanHead = n1(r.smFan - 10);
+    var smHpcHead = n1(r.smHpc - 10);
+
+    var changed = [];
+    if (prevSnapshot && prevSnapshot.state && prevSnapshot.result) {
+      var ps = prevSnapshot.state, pr = prevSnapshot.result;
+      if (Math.abs((st.n1 || 0) - (ps.n1 || 0)) >= 0.5) changed.push('N1 ' + n1(ps.n1) + '%→' + n1(st.n1) + '%');
+      if (Math.abs((st.h || 0) - (ps.h || 0)) >= 50) changed.push('高度 ' + n1(ps.h) + '→' + n1(st.h) + ' m');
+      if (Math.abs((st.ma || 0) - (ps.ma || 0)) >= 0.01) changed.push('马赫 ' + n1(ps.ma) + '→' + n1(st.ma));
+      if (Math.abs((st.t4 || 0) - (ps.t4 || 0)) >= 5) changed.push('T4 ' + n1(ps.t4) + '→' + n1(st.t4) + ' K');
+      if (Boolean(st.fault) !== Boolean(ps.fault)) changed.push(st.fault ? '注入鸟击故障' : '故障已清除');
+      if (Math.abs((r.F || 0) - (pr.F || 0)) >= 0.5) changed.push('推力 ' + (r.F > pr.F ? '+' : '') + n1(r.F - pr.F) + ' kN');
+    }
+
+    var hints = [];
+    var risk = 'ok';
+    if (st.fault) {
+      risk = 'danger';
+      hints.push('风扇鸟击故障激活，推力衰减且热负荷升高');
+    }
+    if (egtHead < 0) {
+      risk = 'danger';
+      hints.push('EGT 已超过 950 °C 红线 ' + Math.abs(egtHead) + ' °C');
+    } else if (egtHead < 80) {
+      if (risk === 'ok') risk = 'warn';
+      hints.push('EGT 接近红线（仅余 ' + egtHead + ' °C）');
+    }
+    if (smHpcHead < 0 || smFanHead < 0) {
+      risk = 'danger';
+      hints.push('喘振裕度低于 10% 告警线');
+    } else if (smHpcHead < 4 || smFanHead < 4) {
+      if (risk === 'ok') risk = 'warn';
+      hints.push('喘振裕度偏紧，注意避免继续拉高 T4');
+    }
+    if (!hints.length) hints.push('各参数处于安全教学包线内');
+
+    return {
+      ok: true,
+      condition: { n1: n1(st.n1), h: n1(st.h), ma: n1(st.ma), t4: n1(st.t4), fault: st.fault || null, model: r.model || st.model || 'surrogate' },
+      performance: { F_kN: n1(r.F), egt_C: n1(r.egt), sfc: n1(r.sfc), smHpc_pct: n1(r.smHpc), smFan_pct: n1(r.smFan) },
+      stations: r.stations || null,
+      changed: changed,
+      risk: risk,
+      headroom: { egt: egtHead, smFan: smFanHead, smHpc: smHpcHead },
+      hints: hints
+    };
+  }
+
+  // 离线状态播报模板（若 D 挂了 window.AERO_OFFLINE_NARRATOR 则优先调用 D 的 4 口吻模板）
+  function formatOfflineNarration(fact) {
+    if (!fact || !fact.ok) return '<span class="muted">（等待仿真状态…）</span>';
+    if (typeof window.AERO_OFFLINE_NARRATOR === 'function') {
+      try {
+        var custom = window.AERO_OFFLINE_NARRATOR(fact);
+        if (custom) return custom;
+      } catch (e) { /* 回落内置模板 */ }
+    }
+    var c = fact.condition, p = fact.performance, h = fact.headroom;
+    var head = '';
+    if (c.fault) {
+      head = '当前处于<b>鸟击故障</b>状态：';
+    } else if (fact.risk === 'danger') {
+      head = '<b>告警</b>：当前已触发安全限值——';
+    } else if (fact.risk === 'warn') {
+      head = '<b>提示</b>：当前逼近安全边界——';
+    } else {
+      head = '当前工况平稳：';
+    }
+    var body = 'N1 ' + c.n1 + '%、高度 ' + c.h + ' m、Ma ' + c.ma + '，推力 <span class="num">' + p.F_kN + ' kN</span>，EGT <span class="num">' + p.egt_C + ' °C</span>（距红线 ' + h.egt + ' °C），喘振裕度 HPC <span class="num">' + p.smHpc_pct + '%</span> / 风扇 <span class="num">' + p.smFan_pct + '%</span>。';
+    var tail = fact.hints && fact.hints.length ? ' ' + esc(fact.hints[0]) + '。' : '';
+    return '<p>' + head + body + tail + '</p>';
+  }
+
+  function refreshNarratorOffline(snap) {
+    var nar = window.AERO_NARRATOR;
+    if (!nar || typeof nar.render !== 'function') return;
+    if (typeof nar.isOpen === 'function' && !nar.isOpen()) return;
+    var fact = buildNarrationFact(snap);
+    nar.render(formatOfflineNarration(fact), { src: 'offline', calls: ['narrate_state'] });
+  }
+
+  // C2：监听 B 派发的 aero:state 事件（只同步本地状态与离线播报，严禁调在线 API）
+  function onStateEvent(ev) {
+    var detail = ev && ev.detail;
+    if (!detail || !detail.state || !detail.result) return;
+    prevSnapshot = lastSnapshot;
+    lastSnapshot = detail;
+    if (narratorTimer) clearTimeout(narratorTimer);
+    narratorTimer = setTimeout(function () {
+      narratorTimer = null;
+      refreshNarratorOffline(lastSnapshot);
+    }, 60);
+  }
+
+  // C2：监听 B5 播报窗口「让 AI 讲一下」按钮事件（用户显式点击才调 1 次在线 API，3 秒回落离线）
+  function onNarrateRequest() {
+    var nar = window.AERO_NARRATOR;
+    var fact = buildNarrationFact();
+    if (nar && typeof nar.open === 'function') nar.open();
+    if (!isOnline()) {
+      if (nar && typeof nar.render === 'function') {
+        nar.render(formatOfflineNarration(fact), { src: 'offline', calls: ['narrate_state'] });
+      }
+      return;
+    }
+    if (narratorBusy) return;
+    narratorBusy = true;
+    if (nar && typeof nar.busy === 'function') nar.busy(true);
+
+    var stateBlock = buildStateBlock();
+    var msgs = [
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'system', content: stateBlock },
+      { role: 'user', content: '请只根据当前硬件状态和以下结构化事实，用 2—3 句中文向观众播报此刻发动机状态与安全余量，不要调用工具：' + JSON.stringify(fact) }
+    ];
+
+    chat(msgs, NARRATE_TIMEOUT_MS, true).then(function (data) {
+      var msg = data && data.choices && data.choices[0] && data.choices[0].message;
+      var txt = msg && (msg.content || '').trim();
+      narratorBusy = false;
+      if (nar && typeof nar.busy === 'function') nar.busy(false);
+      if (nar && typeof nar.render === 'function') {
+        if (txt) nar.render(renderRich(txt), { src: 'llm', model: CFG.model, calls: ['narrate_state'] });
+        else nar.render(formatOfflineNarration(fact), { src: 'offline', calls: ['narrate_state'] });
+      }
+    }).catch(function () {
+      narratorBusy = false;
+      if (nar && typeof nar.busy === 'function') nar.busy(false);
+      if (nar && typeof nar.render === 'function') {
+        nar.render(formatOfflineNarration(fact), { src: 'offline', calls: ['narrate_state'] });
+      }
+    });
+  }
 
   // ============================ 会话渲染 ============================
   function msgBox() { return $('messages'); }
@@ -451,9 +640,19 @@
     return b + '/chat/completions';
   }
 
-  function chat(messages, timeoutMs) {
+  function chat(messages, timeoutMs, noTools) {
     var ctrl = new AbortController();
     var timer = setTimeout(function () { ctrl.abort(); }, timeoutMs || TIMEOUT_MS);
+    var payload = {
+      model: CFG.model,
+      messages: messages,
+      temperature: typeof CFG.temp === 'number' ? CFG.temp : 0.2,
+      max_tokens: 800
+    };
+    if (!noTools) {
+      payload.tools = TOOL_SCHEMA;
+      payload.tool_choice = 'auto';
+    }
 
     return fetch(endpoint(), {
       method: 'POST',
@@ -462,14 +661,7 @@
         'Content-Type': 'application/json',
         'Authorization': 'Bearer ' + CFG.key
       },
-      body: JSON.stringify({
-        model: CFG.model,
-        messages: messages,
-        tools: TOOL_SCHEMA,
-        tool_choice: 'auto',
-        temperature: typeof CFG.temp === 'number' ? CFG.temp : 0.2,
-        max_tokens: 800
-      })
+      body: JSON.stringify(payload)
     }).then(function (r) {
       clearTimeout(timer);
       return r.text().then(function (txt) {
@@ -517,7 +709,11 @@
     var trace = [];
     var t0 = performance.now();
 
-    var messages = [{ role: 'system', content: SYSTEM_PROMPT }]
+    // C1：在每轮 messages 的 system 之后动态注入实时硬件状态块（不改动 SYSTEM_PROMPT 常量）
+    var messages = [{ role: 'system', content: SYSTEM_PROMPT }];
+    var stateBlock = buildStateBlock();
+    if (stateBlock) messages.push({ role: 'system', content: stateBlock });
+    messages = messages
       .concat(history.slice(-HISTORY_TURNS * 2))
       .concat([{ role: 'user', content: text }]);
 
@@ -863,8 +1059,18 @@
     config: function () { return { enabled: CFG.enabled, base: CFG.base, model: CFG.model, hasKey: isValidKey(CFG.key) }; },
     tools: function () { return TOOL_SCHEMA.map(function (t) { return t.function.name; }); },
     stats: function () { return JSON.parse(JSON.stringify(stats)); },
-    lastError: function () { return lastError; }
+    lastError: function () { return lastError; },
+    // C1 / C2 接口：供测试、B5 播报窗口与 D 模板复用
+    buildStateBlock: buildStateBlock,
+    narrateState: buildNarrationFact,
+    formatOfflineNarration: formatOfflineNarration,
+    lastSnapshot: function () { return lastSnapshot; }
   };
+
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('aero:state', onStateEvent);
+    window.addEventListener('aero:narrate:request', onNarrateRequest);
+  }
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', inject);
