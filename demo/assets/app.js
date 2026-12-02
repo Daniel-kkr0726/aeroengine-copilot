@@ -900,9 +900,10 @@
     llm.requestPartNarration(part, result).then(text => {
       rememberPartNarration(key, text);
       if (visiblePartNarrationKey === key) showPartNarration(text, 'AI 工况讲解 · 已缓存', true);
-    }).catch(() => {
+    }).catch(err => {
+      const reason = err && err.message ? String(err.message).slice(0, 28) : '请求失败';
       if (visiblePartNarrationKey === key) {
-        showPartNarration(intro, '本地讲解 · 在线讲解暂不可用，点击部件可重试');
+        showPartNarration(intro, '本地讲解 · 在线讲解暂不可用（' + reason + '），点一次部件可重试');
       }
     }).finally(() => partNarrationRequests.delete(key));
   }
