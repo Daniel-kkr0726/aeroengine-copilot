@@ -746,7 +746,35 @@
     engineRoot.position.y = 0.1;
   }
 
-  function highlight(key) {
+  const PART_NARRATION_STORAGE_KEY = 'aero.part-narration.v2';
+  const PART_NARRATION_CACHE_SIZE = 60;
+  const partNarrationCache = loadPartNarrationCache();
+  const partNarrationRequests = new Set();
+  let visiblePartNarrationKey = null;
+
+  function loadPartNarrationCache() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(PART_NARRATION_STORAGE_KEY));
+      if (Array.isArray(saved)) {
+        return new Map(saved.slice(-PART_NARRATION_CACHE_SIZE).filter(
+          item => Array.isArray(item) && typeof item[0] === 'string' && typeof item[1] === 'string'
+        ));
+      }
+    } catch (e) { /* 浏览器禁用存储时继续使用内存缓存 */ }
+    return new Map();
+  }
+
+  function rememberPartNarration(key, text) {
+    partNarrationCache.set(key, text);
+    if (partNarrationCache.size > PART_NARRATION_CACHE_SIZE) {
+      partNarrationCache.delete(partNarrationCache.keys().next().value);
+    }
+    try {
+      localStorage.setItem(PART_NARRATION_STORAGE_KEY, JSON.stringify([...partNarrationCache]));
+    } catch (e) { /* 存储失败不影响当前页面 */ }
+  }
+
+  function highlight(key, requestNarration = false) {
     state.selected = key;
     Object.keys(parts).forEach((k) => {
       parts[k].traverse((o) => {
@@ -761,12 +789,13 @@
         }
       });
     });
-    renderPartCard(key);
+    renderPartCard(key, solve(true), requestNarration);
     document.querySelectorAll('.chip').forEach((el) => el.classList.toggle('on', el.dataset.part === key));
   }
 
   function clearHighlight() {
     state.selected = null;
+    visiblePartNarrationKey = null;
     Object.keys(parts).forEach((k) => {
       parts[k].traverse((o) => {
         if (!o.isMesh || !o.material || !o.material.emissive) return;
@@ -779,20 +808,82 @@
     document.querySelectorAll('.chip').forEach((el) => el.classList.remove('on'));
   }
 
-  function renderPartCard(key) {
+  function showPartNarration(text, status, generated = false) {
+    const desc = $('pcDesc');
+    const note = $('pcNarrationStatus');
+    if (generated && window.AERO_MD) {
+      const html = window.AERO_MD.toHtml(text, { numbers: true });
+      if (desc.innerHTML !== html) desc.innerHTML = html;
+    } else if (desc.textContent !== text || desc.firstElementChild) {
+      desc.textContent = text;
+    }
+    if (note.textContent !== status) note.textContent = status;
+  }
+
+  function renderPartNarration(part, result, shouldRequest) {
+    // 忽略相机、选中状态和计算耗时。保留有效工况、内核及故障信息。
+    // 去掉预设动画最终一帧带来的浮点尾差。
+    const inputs = Object.values(result.inputs).map(value => Number(value.toPrecision(14)));
+    const key = JSON.stringify([part, inputs, result.model, result.fault, result.severity]);
+    visiblePartNarrationKey = key;
+    const cached = partNarrationCache.get(key);
+    if (cached) {
+      showPartNarration(cached, 'AI 工况讲解 · 已缓存', true);
+      return;
+    }
+
+    const intro = PART_META[part].desc;
+    if (partNarrationRequests.has(key)) {
+      showPartNarration(intro, '正在生成当前工况讲解…');
+      return;
+    }
+
+    const llm = window.AERO_LLM;
+    const online = llm && llm.isOnline();
+    if (!online || !shouldRequest) {
+      showPartNarration(intro, online ? '点击部件生成当前工况讲解' : '本地部件说明');
+      return;
+    }
+
+    partNarrationRequests.add(key);
+    showPartNarration(intro, '正在生成当前工况讲解…');
+    llm.requestPartNarration(part, result).then(text => {
+      rememberPartNarration(key, text);
+      if (visiblePartNarrationKey === key) showPartNarration(text, 'AI 工况讲解 · 已缓存', true);
+    }).catch(() => {
+      if (visiblePartNarrationKey === key) {
+        showPartNarration(intro, '在线讲解暂不可用，点击部件可重试');
+      }
+    }).finally(() => partNarrationRequests.delete(key));
+  }
+
+  function renderPartCard(key, r, requestNarration = false) {
     const meta = PART_META[key];
-    const r = solve(true);
     const n = state.n1 / 100;
     const card = $('partCard');
     $('pcName').textContent = meta.name;
-    $('pcDesc').textContent = meta.desc;
+    renderPartNarration(key, r, requestNarration);
     const rows = {
-      fan: [['N1', fmt(state.n1, 0) + ' %'], ['涵道比', fmt(r.bpr, 2)], ['推力', fmt(r.F, 1) + ' kN']],
+      fan: [['N1', fmt(state.n1, 0) + ' %'], ['涵道比', fmt(r.bpr, 2)], ['推力', fmt(r.F, 1) + ' kN'], ['风扇喘振裕度', fmt(r.smFan, 1) + ' %']],
       lpc: [['总压比', fmt(r.opr, 1)], ['风扇压比', fmt(r.fpr, 2)], ['进口流量', fmt(360 * Math.pow(n, 1.15), 0) + ' kg/s']],
       combustor: [['T4', fmt(r.t4, 0) + ' K'], ['燃油流量', fmt(r.mf, 2) + ' kg/s'], ['EGT', fmt(r.egt, 0) + ' °C']],
       hpt: [['EGT', fmt(r.egt, 0) + ' °C'], ['T4', fmt(r.t4, 0) + ' K'], ['HPC 裕度', fmt(r.smHpc, 1) + ' %']],
       nozzle: [['推力', fmt(r.F, 1) + ' kN'], ['EGT', fmt(r.egt, 0) + ' °C'], ['SFC', fmt(r.sfc, 1)]]
     }[key];
+    const fanCondition = $('pcFanCondition');
+    fanCondition.hidden = key !== 'fan';
+    if (key === 'fan') {
+      const fanWarning = r.alerts.some(alert => alert.code === 'FAN_SURGE_LOW');
+      const birdStrike = r.faultImpact?.targetPart === 'fan';
+      const faultText = birdStrike ? '已注入模拟鸟击。' : '';
+      const alarmText = fanWarning ? '风扇喘振告警已触发' : '风扇喘振告警未触发';
+      fanCondition.textContent = `${faultText}${alarmText}（裕度低于 ${SIM.LIMITS.smWarn}% 时触发）。`;
+      fanCondition.classList.toggle('warn', fanWarning);
+      if (birdStrike) {
+        rows.push(['模拟鸟击强度（设定值）', `${fmt(r.severity, 2)} / 1`]);
+        rows.push(['风扇裕度下降（模型值）', `${fmt(r.faultImpact.fanSurgeMarginLossPctPoints, 1)} 个百分点`]);
+      }
+    }
     $('pcMetrics').innerHTML = rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
     card.hidden = false;
   }
@@ -810,7 +901,7 @@
       if (!hits.length) { clearHighlight(); return; }
       let o = hits[0].object;
       while (o && !o.userData.part) o = o.parent;
-      if (o && o.userData.part) highlight(o.userData.part);
+      if (o && o.userData.part) highlight(o.userData.part, true);
     });
   }
 
@@ -973,7 +1064,7 @@
     });
 
     redrawCharts();
-    if (state.selected) renderPartCard(state.selected);
+    if (state.selected) renderPartCard(state.selected, r);
   }
 
   // ============================================================
@@ -1327,7 +1418,7 @@
       b.className = 'chip';
       b.dataset.part = k;
       b.textContent = PART_META[k].name;
-      b.addEventListener('click', () => highlight(k));
+      b.addEventListener('click', () => highlight(k, true));
       chips.appendChild(b);
     });
 
@@ -1560,12 +1651,13 @@
       const sim = SIM.adjustAndSimulate(base, deltas || {}, { model: state.model });
       if (!sim || sim.ok === false) return { ok: false, error: (sim && sim.error) || 'adjust failed' };
       const after = sim.after.inputs;
-      this.setCondition({
+      const applied = this.setCondition({
         n1: after.n1, h: after.h, ma: after.ma, t4: after.t4,
         deltaISA: after.deltaISA, bprScale: after.bprScale,
         etaFan: after.etaFan, etaComp: after.etaComp, etaTurb: after.etaTurb
       });
-      return { ok: true, before: sim.before, after: sim.after, diff: sim.diff };
+      if (!applied.ok) return applied;
+      return { ok: true, before: sim.before, after: sim.after, diff: sim.diff, clamped: applied.clamped };
     },
 
     // 4.6) 灵敏度与安全余量

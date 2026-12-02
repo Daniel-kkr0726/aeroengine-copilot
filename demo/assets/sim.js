@@ -450,6 +450,7 @@
     if (!cfg) return base;
     const s = Math.max(0, Math.min(1, severity));
     const factor = 1 - cfg.thrustLossRatio * s;
+    const fanSurgeMarginLoss = -cfg.smFanDelta * s;
     const nextEgt = base.egt + cfg.egtDeltaC * s;
     const nextStations = base.stations ? Object.assign({}, base.stations, {
       t45C: base.stations.t45C !== null ? round1(base.stations.t45C + cfg.egtDeltaC * 0.5 * s) : null,
@@ -459,9 +460,10 @@
       F: base.F * factor,
       sfc: base.sfc / Math.max(factor, 0.2),
       egt: nextEgt,
-      smFan: base.smFan + cfg.smFanDelta * s,
+      smFan: base.smFan - fanSurgeMarginLoss,
       smHpc: base.smHpc + cfg.smHpcDelta * s,
       mf: base.mf * (1 - cfg.mfLossRatio * s),
+      faultImpact: { targetPart: cfg.targetPart, fanSurgeMarginLossPctPoints: fanSurgeMarginLoss },
       stations: nextStations
     });
   }
