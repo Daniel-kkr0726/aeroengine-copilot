@@ -1,34 +1,38 @@
-/* 航发智擎 · 形式性气流（B1）——贯通流线版
- * 目标：让发动机"看起来在吸气、在喷气"，速度随 N1 变化。不追求物理精度。
+/* 航发智擎 · 形式性气流（B1）——发光流带版
+ * 目标形态（参考实拍/示意视频）：贴着流道走的"发光气体带"——
+ *   进气与风扇段冷蓝 → 燃烧室附近炽白偏黄 → 涡轮后转橙；外涵一层淡蓝。
+ *   再叠一层沿流线运动的发光粒子，表达"在流动、且流速随 N1 变"。
  *
- * 形态：每条流线从进气口（x=-3.05）一直贯通到尾喷口（x=3.35），
- *      不是短线段；用"半径变化 + 螺旋相位"做出弯曲，避免一根根直棍。
- *      沿线有一个亮斑在跑，跑的速度 ∝ N1 —— 这就是"气流在动"的读数。
+ * 三层结构：
+ *   1) 核心流：10 条发光管道（TubeGeometry），沿程颜色按温度斜坡渐变；
+ *   2) 外涵流：14 条细一点的管道，保持冷蓝，不参与升温；
+ *   3) 光点：约 140 个带径向渐变贴图的 Points，沿同一条路径前进。
  *
- * 契约（11_小任务派发 B1，接口不变）：
+ * 契约不变（11_小任务派发 B1）：
  *   window.AERO_FLOW = { init(scene, host, api), update(dt, state, result), setEnabled(on), dispose() }
  *   api: { clipPlane }
  *
- * 性能：36 条流线 × 25 段 × 2 顶点 = 1800 个顶点，仍然只有一个 BufferGeometry、
- *      一次 draw call。每帧只重写 color 属性，不动 position（几何是静态的）。
+ * 依赖：只用 three.js 自带几何与 canvas 生成贴图，不引任何外部资源/库（断网可用）。
  */
 (function () {
   'use strict';
 
-  var PATHS = 36;           // 流线条数
-  var SEG = 26;             // 每条流线的采样点数（段数 = SEG-1）
-  var X0 = -3.05;           // 进气口
-  var X1 = 3.35;            // 尾喷口
-  var PER_PATH = (SEG - 1) * 2;          // 每条流线占用的顶点数
-  var TOTAL = PATHS * PER_PATH;
+  var CORE_PATHS = 8;         // 核心流管道（条数少了但更粗，读起来像"气带"而不是"细线"）
+  var BYPASS_PATHS = 12;      // 外涵管道
+  var SAMPLES = 48;           // 每条路径的采样点数（贴图与粒子都用它）
+  var DOTS = 140;             // 发光粒子数
 
-  var lines = null;
-  var geom = null;
-  var mat = null;
-  var col = null;           // Float32Array，每帧重写的顶点色
-  var uArr = null;          // 每个顶点在路径上的归一化位置 0—1
-  var baseCol = null;       // 每个顶点的基色（r,g,b）
-  var phase = 0;            // 亮斑的相位，随时间推进
+  var X0 = -2.78;             // 进气口（略缩进机匣内，避免流线戳到唇口外）
+  var X1 = 3.12;              // 尾喷口
+
+  var group = null;
+  var tubes = [];
+  var tex = null;
+  var dotGeo = null, dotMat = null, dots = null;
+  var dotPos = null;
+  var paths = [];             // 每条路径的采样点 + 是否核心 + 角速度
+  var dotInfo = [];           // 每个粒子的 {path, u, speed}
+  var phase = 0;
   var enabled = true;
   var started = false;
 
@@ -38,143 +42,244 @@
     return seed / 0x7fffffff;
   }
 
-  // 半径沿程变化：外涵略鼓、核心先收后放（收敛-扩张），这是"弯曲"的一部分
+  // 沿程半径：核心先收后放（收敛-扩张），外涵略鼓
   function radiusAt(u, isCore, r0) {
-    if (isCore) {
-      return r0 * (1 - 0.42 * Math.sin(Math.PI * u)) + 0.02 * u;
-    }
+    if (isCore) return r0 * (1 - 0.42 * Math.sin(Math.PI * u)) + 0.02 * u;
     return r0 * (1 + 0.12 * Math.sin(Math.PI * u)) + 0.09 * u;
+  }
+
+  // 温度斜坡：冷蓝 → 炽白 → 橙（核心流用）
+  var RAMP = [
+    { u: 0.00, c: new THREE.Color(0x3fa9ff) },
+    { u: 0.28, c: new THREE.Color(0x62d0ff) },
+    { u: 0.44, c: new THREE.Color(0xbfe8ff) },
+    { u: 0.52, c: new THREE.Color(0xffffff) },
+    { u: 0.62, c: new THREE.Color(0xffd27a) },
+    { u: 0.80, c: new THREE.Color(0xff8a3c) },
+    { u: 1.00, c: new THREE.Color(0xff5a1f) }
+  ];
+  var BYPASS_C = new THREE.Color(0x5fc8ff);
+
+  function rampColor(u, out) {
+    var c = out || new THREE.Color();
+    if (u <= RAMP[0].u) return c.copy(RAMP[0].c);
+    for (var i = 1; i < RAMP.length; i += 1) {
+      var a = RAMP[i - 1], b = RAMP[i];
+      if (u <= b.u) {
+        var k = (u - a.u) / (b.u - a.u);
+        return c.copy(a.c).lerp(b.c, k);
+      }
+    }
+    return c.copy(RAMP[RAMP.length - 1].c);
+  }
+
+  // 生成一张径向渐变贴图：给光点用，做出"发光"而不是"实心点"
+  function makeGlowTexture() {
+    var size = 64;
+    var cv = document.createElement('canvas');
+    cv.width = cv.height = size;
+    var ctx = cv.getContext('2d');
+    var g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.30, 'rgba(255,255,255,0.62)');
+    g.addColorStop(0.65, 'rgba(255,255,255,0.16)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+    var t = new THREE.CanvasTexture(cv);
+    t.needsUpdate = true;
+    return t;
+  }
+
+  function buildPath(isCore, r0, ang0, swirl) {
+    var pts = [];
+    for (var k = 0; k < SAMPLES; k += 1) {
+      var u = k / (SAMPLES - 1);
+      var x = X0 + u * (X1 - X0);
+      var r = radiusAt(u, isCore, r0);
+      var a = ang0 + swirl * u;
+      pts.push(new THREE.Vector3(x, Math.cos(a) * r, Math.sin(a) * r));
+    }
+    return { pts: pts, core: isCore };
+  }
+
+  function buildTube(path, radius, opacity) {
+    var curve = new THREE.CatmullRomCurve3(path.pts);
+    var geo = new THREE.TubeGeometry(curve, SAMPLES - 2, radius, 5, false);
+
+    // 顶点色 = 沿程颜色；核心流走温度斜坡，外涵保持冷蓝
+    var pos = geo.attributes.position;
+    var colors = new Float32Array(pos.count * 3);
+    var tmp = new THREE.Color();
+    for (var i = 0; i < pos.count; i += 1) {
+      var x = pos.getX(i);
+      var u = Math.max(0, Math.min(1, (x - X0) / (X1 - X0)));
+      if (path.core) {
+        rampColor(u, tmp);
+      } else {
+        tmp.copy(BYPASS_C).lerp(new THREE.Color(0x9fe0ff), u * 0.5);
+      }
+      colors[i * 3] = tmp.r;
+      colors[i * 3 + 1] = tmp.g;
+      colors[i * 3 + 2] = tmp.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+    var mat = new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: opacity,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      clippingPlanes: group.userData.clipPlanes
+    });
+
+    var mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    mesh.userData.core = !!path.core;
+    mesh.userData.baseOpacity = opacity;
+    return mesh;
   }
 
   function init(scene, host, api) {
     if (started || !scene || typeof THREE === 'undefined') return false;
 
     var opts = api || {};
-    var pos = new Float32Array(TOTAL * 3);
-    col = new Float32Array(TOTAL * 3);
-    uArr = new Float32Array(TOTAL);
-    baseCol = new Float32Array(TOTAL * 3);
+    group = new THREE.Group();
+    group.userData.clipPlanes = opts.clipPlane ? [opts.clipPlane] : [];
+    scene.add(group);
 
-    geom = new THREE.BufferGeometry();
+    paths = [];
+    tubes = [];
 
-    var cBypass = new THREE.Color(0x6fc8ff);   // 外涵：浅蓝
-    var cCore = new THREE.Color(0xffa060);     // 核心：偏橙
-
-    var vi = 0;                                // 顶点写指针
-
-    for (var p = 0; p < PATHS; p += 1) {
-      var isCore = p % 3 === 2;                // 约 1/3 走核心机
-      var r0 = isCore ? (0.34 + rnd() * 0.16) : (0.80 + rnd() * 0.30);
-      var ang0 = rnd() * Math.PI * 2;
-      // 螺旋相位：沿程慢慢拧一点，流线就有了弯曲感（不是必需的物理，只是好看）
-      var swirl = (rnd() - 0.5) * 0.85;
-
-      var pts = [];
-      for (var k = 0; k < SEG; k += 1) {
-        var u = k / (SEG - 1);
-        var x = X0 + u * (X1 - X0);
-        var r = radiusAt(u, isCore, r0);
-        var a = ang0 + swirl * u;
-        pts.push([x, Math.cos(a) * r, Math.sin(a) * r]);
-      }
-
-      var c = isCore ? cCore : cBypass;
-      var dim = 0.75 + rnd() * 0.25;
-
-      // 折线 → LineSegments 需要成对顶点
-      for (var s = 0; s < SEG - 1; s += 1) {
-        var a0 = pts[s], a1 = pts[s + 1];
-        var u0 = s / (SEG - 1), u1 = (s + 1) / (SEG - 1);
-
-        var pair = [[a0, u0], [a1, u1]];
-        for (var q = 0; q < 2; q += 1) {
-          var pt = pair[q][0];
-          pos[vi * 3] = pt[0];
-          pos[vi * 3 + 1] = pt[1];
-          pos[vi * 3 + 2] = pt[2];
-          uArr[vi] = pair[q][1];
-          baseCol[vi * 3] = c.r * dim;
-          baseCol[vi * 3 + 1] = c.g * dim;
-          baseCol[vi * 3 + 2] = c.b * dim;
-          vi += 1;
-        }
-      }
+    // 核心流
+    for (var i = 0; i < CORE_PATHS; i += 1) {
+      var pc = buildPath(true, 0.30 + rnd() * 0.18, rnd() * Math.PI * 2, (rnd() - 0.5) * 1.1);
+      paths.push(pc);
+      var m1 = buildTube(pc, 0.042, 0.30);     // 主气带
+      tubes.push(m1);
+      group.add(m1);
+      var halo1 = buildTube(pc, 0.090, 0.05);  // 外层光晕，模拟 bloom
+      tubes.push(halo1);
+      group.add(halo1);
     }
 
-    geom.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    geom.setAttribute('color', new THREE.BufferAttribute(col, 3));   // 全 0，靠 update 点亮
+    // 外涵
+    for (var j = 0; j < BYPASS_PATHS; j += 1) {
+      var pb = buildPath(false, 0.60 + rnd() * 0.18, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.9);
+      paths.push(pb);
+      var m2 = buildTube(pb, 0.024, 0.16);
+      tubes.push(m2);
+      group.add(m2);
+      var halo2 = buildTube(pb, 0.058, 0.03);
+      tubes.push(halo2);
+      group.add(halo2);
+    }
 
-    mat = new THREE.LineBasicMaterial({
+    // 光点
+    tex = makeGlowTexture();
+    dotPos = new Float32Array(DOTS * 3);
+    var dotCol = new Float32Array(DOTS * 3);
+    dotInfo = [];
+    var cTmp = new THREE.Color();
+
+    for (var d = 0; d < DOTS; d += 1) {
+      var pi = Math.floor(rnd() * paths.length);
+      var pth = paths[pi];
+      dotInfo.push({ path: pth, u: rnd(), speed: 0.8 + rnd() * 0.5 });
+      if (pth.core) rampColor(0.55 + rnd() * 0.3, cTmp);
+      else cTmp.copy(BYPASS_C);
+      dotCol[d * 3] = cTmp.r;
+      dotCol[d * 3 + 1] = cTmp.g;
+      dotCol[d * 3 + 2] = cTmp.b;
+    }
+
+    dotGeo = new THREE.BufferGeometry();
+    dotGeo.setAttribute('position', new THREE.BufferAttribute(dotPos, 3));
+    dotGeo.setAttribute('color', new THREE.BufferAttribute(dotCol, 3));
+
+    dotMat = new THREE.PointsMaterial({
+      map: tex,
+      size: 0.16,
+      sizeAttenuation: true,
       vertexColors: true,
       transparent: true,
       opacity: 0.9,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      clippingPlanes: opts.clipPlane ? [opts.clipPlane] : []
+      clippingPlanes: group.userData.clipPlanes
     });
 
-    lines = new THREE.LineSegments(geom, mat);
-    lines.frustumCulled = false;
-    lines.renderOrder = 2;
-    scene.add(lines);
+    dots = new THREE.Points(dotGeo, dotMat);
+    dots.frustumCulled = false;
+    group.add(dots);
 
     started = true;
-    lines.visible = enabled;
+    group.visible = enabled;
     return true;
   }
 
-  // 每帧：推进相位 → 按"沿路径的位置 - 相位"算出亮斑亮度 → 写颜色
+  // 每帧：光点沿路径前进（速度 ∝ N1）；管道的亮度做整体呼吸
   function update(dt, state, result) {
-    if (!started || !lines || !lines.visible) return;
+    if (!started || !group || !group.visible) return;
 
     var n1 = (state && typeof state.n1 === 'number') ? state.n1 : 85;
-    var base = 0.4 + 2.4 * (n1 / 100);          // 契约公式：0.4 ~ 2.8
+    var base = 0.4 + 2.4 * (n1 / 100);        // 契约公式：0.4 ~ 2.8
     var step = Math.min(dt, 0.05);
 
-    phase = (phase + base * 0.30 * step) % 1;
+    phase = (phase + base * 0.05 * step) % 1;
 
-    // 亮斑宽度：转速高时拖尾长一点，看起来更快
-    var width = 0.10 + 0.06 * (n1 / 100);
+    // 光点位置：在采样点之间线性插值，避免每帧调曲线求值
+    for (var i = 0; i < DOTS; i += 1) {
+      var info = dotInfo[i];
+      info.u += base * info.speed * 0.055 * step;
+      if (info.u > 1) info.u -= 1;
+
+      var pts = info.path.pts;
+      var f = info.u * (pts.length - 1);
+      var i0 = Math.floor(f);
+      var i1 = Math.min(i0 + 1, pts.length - 1);
+      var k = f - i0;
+      var a = pts[i0], b = pts[i1];
+
+      dotPos[i * 3] = a.x + (b.x - a.x) * k;
+      dotPos[i * 3 + 1] = a.y + (b.y - a.y) * k;
+      dotPos[i * 3 + 2] = a.z + (b.z - a.z) * k;
+    }
+    dotGeo.attributes.position.needsUpdate = true;
+
+    // 整体亮度：EGT 高时核心流更亮一点（热端更"烧"）
     var hot = 0;
     if (result && typeof result.egt === 'number') {
       hot = Math.max(0, Math.min(1, (result.egt - 600) / 400));
     }
-    var gain = 0.20 + 0.16 * hot;
+    dotMat.opacity = 0.72 + 0.22 * hot;
 
-    for (var i = 0; i < TOTAL; i += 1) {
-      var u = uArr[i];
-
-      // 两个亮斑（间隔半程），让整条流线都在"流动"，不会一大段全黑
-      var d1 = u - phase; d1 -= Math.floor(d1 + 0.5);   // 折叠到 [-0.5, 0.5)
-      var d2 = u - phase - 0.5; d2 -= Math.floor(d2 + 0.5);
-
-      var g1 = 1 - (d1 / width) * (d1 / width);
-      var g2 = 1 - (d2 / width) * (d2 / width);
-      var g = (g1 > g2 ? g1 : g2);
-      if (g < 0) g = 0;
-
-      var k = gain + 1.35 * g;
-      col[i * 3] = baseCol[i * 3] * k;
-      col[i * 3 + 1] = baseCol[i * 3 + 1] * k;
-      col[i * 3 + 2] = baseCol[i * 3 + 2] * k;
+    for (var t = 0; t < tubes.length; t += 1) {
+      var mesh = tubes[t];
+      var isCore = mesh.userData.core;
+      if (isCore === undefined) isCore = false;
+      mesh.material.opacity = mesh.userData.baseOpacity * (0.85 + 0.3 * hot);
     }
-
-    geom.attributes.color.needsUpdate = true;
   }
 
   function setEnabled(on) {
     enabled = !!on;
-    if (lines) lines.visible = enabled;
+    if (group) group.visible = enabled;
     return enabled;
   }
 
   function isEnabled() { return enabled; }
 
   function dispose() {
-    if (lines && lines.parent) lines.parent.remove(lines);
-    if (geom) geom.dispose();
-    if (mat) mat.dispose();
-    lines = geom = mat = col = uArr = baseCol = null;
+    if (group && group.parent) group.parent.remove(group);
+    tubes.forEach(function (m) { m.geometry.dispose(); m.material.dispose(); });
+    if (dotGeo) dotGeo.dispose();
+    if (dotMat) dotMat.dispose();
+    if (tex) tex.dispose();
+    group = dots = dotGeo = dotMat = tex = dotPos = null;
+    tubes = []; paths = []; dotInfo = [];
     started = false;
   }
 
