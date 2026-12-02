@@ -220,6 +220,17 @@
   const lerp = (a, b, k) => a + (b - a) * k;
   const easeInOut = (k) => (k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2);
 
+  // 角度工具：把任意角度折回 (-π, π]，并求出两角之间的最短转向。
+  // 没有这个，拖几圈之后 theta 会累加到几十弧度，归位时会反着多转好几圈。
+  const TWO_PI = Math.PI * 2;
+  function wrapPi(a) {
+    let x = a % TWO_PI;
+    if (x > Math.PI) x -= TWO_PI;
+    if (x < -Math.PI) x += TWO_PI;
+    return x;
+  }
+  function shortestDelta(from, to) { return wrapPi(to - from); }
+
   function flyTo(preset, ms = 900) {
     if (!preset) return;
     camTween.from = {
@@ -230,6 +241,8 @@
       theta: preset.theta, phi: preset.phi, r: preset.r,
       target: { x: preset.target.x, y: preset.target.y, z: preset.target.z }
     };
+    // 关键：转角和目标角之间只走最短的那一边
+    camTween.to.theta = camTween.from.theta + shortestDelta(camTween.from.theta, preset.theta);
     camTween.t = 0;
     camTween.dur = Math.max(0.15, ms / 1000);
     camTween.active = true;
@@ -247,7 +260,10 @@
     orbit.target.x = lerp(camTween.from.target.x, camTween.to.target.x, k);
     orbit.target.y = lerp(camTween.from.target.y, camTween.to.target.y, k);
     orbit.target.z = lerp(camTween.from.target.z, camTween.to.target.z, k);
-    if (camTween.t >= 1) camTween.active = false;
+    if (camTween.t >= 1) {
+      camTween.active = false;
+      orbit.theta = wrapPi(orbit.theta);   // 补间结束顺手归一，保持数值在 ±π
+    }
   }
 
   // 每帧调用一次：把 5 个部件沿 X 轴推开 / 收拢
@@ -810,7 +826,7 @@
       const dx = e.clientX - lastX, dy = e.clientY - lastY;
       lastX = e.clientX; lastY = e.clientY;
       dragMoved += Math.abs(dx) + Math.abs(dy);
-      orbit.theta -= dx * 0.006;
+      orbit.theta = wrapPi(orbit.theta - dx * 0.006);   // 折回 ±π，避免转多圈后角度无限累加
       orbit.phi = clamp(orbit.phi - dy * 0.005, 0.35, 2.3);
       autoSpin = 0;
     });
@@ -914,7 +930,7 @@
 
     if (!dragging && !camTween.active) {
       autoSpin += dt;
-      if (autoSpin > 3) orbit.theta += dt * 0.05;
+      if (autoSpin > 3) orbit.theta = wrapPi(orbit.theta + dt * 0.05);
     }
 
     applyCamTween(dt);
