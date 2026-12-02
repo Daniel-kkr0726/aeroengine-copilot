@@ -5,3 +5,6 @@ __pycache__/
 .DS_Store
 Thumbs.db
 ~$*
+
+# D 模块评测产物
+reports/
