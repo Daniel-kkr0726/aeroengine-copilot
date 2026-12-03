@@ -1,0 +1,108 @@
+{
+  "method": "Piecewise linear interpolation. Inputs within the sampled area-ratio range only.",
+  "source": "OpenMDAO/pyCycle example_cycles/high_bypass_turbofan.py, OD_full_pwr",
+  "versions": {
+    "om-pycycle": "4.4.0",
+    "openmdao": "3.45.2",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1"
+  },
+  "flight": {
+    "altitude_ft": 35000,
+    "mach": 0.8,
+    "turbine_inlet_temperature_degR": 2857
+  },
+  "fit": [
+    {
+      "ratio": 0.98,
+      "area_in2": 1382.4854612517595,
+      "target_in2": 1382.485461251759,
+      "area_relative_residual": 3.2893463521469314e-16,
+      "net_thrust_kN": 26.32871937091774,
+      "inlet_flow_kg_s": 154.8383103348772,
+      "seconds": 4.140903000021353
+    },
+    {
+      "ratio": 0.99,
+      "area_in2": 1396.592455754328,
+      "target_in2": 1396.592455754328,
+      "area_relative_residual": 0.0,
+      "net_thrust_kN": 26.280828919395884,
+      "inlet_flow_kg_s": 155.49904808937302,
+      "seconds": 4.640467500023078
+    },
+    {
+      "ratio": 1.0,
+      "area_in2": 1410.6994502569048,
+      "target_in2": 1410.699450256897,
+      "area_relative_residual": 5.480051022676787e-15,
+      "net_thrust_kN": 26.244507556997583,
+      "inlet_flow_kg_s": 156.17327571829227,
+      "seconds": 16.74033080000663
+    },
+    {
+      "ratio": 1.01,
+      "area_in2": 1424.8064447594656,
+      "target_in2": 1424.806444759466,
+      "area_relative_residual": 3.1916429951524676e-16,
+      "net_thrust_kN": 26.02285830811849,
+      "inlet_flow_kg_s": 156.40832561646735,
+      "seconds": 5.093206299992744
+    },
+    {
+      "ratio": 1.02,
+      "area_in2": 1438.913439262036,
+      "target_in2": 1438.9134392620351,
+      "area_relative_residual": 6.320704755105867e-16,
+      "net_thrust_kN": 25.813249510229824,
+      "inlet_flow_kg_s": 156.6678825882001,
+      "seconds": 7.469796099991072
+    }
+  ],
+  "holdout": [
+    {
+      "ratio": 0.985,
+      "area_in2": 1389.5389585030425,
+      "target_in2": 1389.5389585030437,
+      "area_relative_residual": 8.18162290635531e-16,
+      "net_thrust_kN": 26.303471469183688,
+      "inlet_flow_kg_s": 155.16713884777883,
+      "seconds": 4.175693799974397
+    },
+    {
+      "ratio": 0.995,
+      "area_in2": 1403.645953005613,
+      "target_in2": 1403.6459530056127,
+      "area_relative_residual": 1.6198791080924584e-16,
+      "net_thrust_kN": 26.261060183995923,
+      "inlet_flow_kg_s": 155.8343106621774,
+      "seconds": 4.309425399987958
+    },
+    {
+      "ratio": 1.005,
+      "area_in2": 1417.7529475081803,
+      "target_in2": 1417.7529475081815,
+      "area_relative_residual": 8.018804540059682e-16,
+      "net_thrust_kN": 26.132252986712505,
+      "inlet_flow_kg_s": 156.28791653512704,
+      "seconds": 6.56873070000438
+    },
+    {
+      "ratio": 1.015,
+      "area_in2": 1431.8599420107503,
+      "target_in2": 1431.8599420107505,
+      "area_relative_residual": 1.587960307933001e-16,
+      "net_thrust_kN": 25.916468024365937,
+      "inlet_flow_kg_s": 156.53484852180148,
+      "seconds": 5.422822199994698
+    }
+  ],
+  "max_relative_error_pct": {
+    "net_thrust_kN": 0.006123340754492173,
+    "inlet_flow_kg_s": 0.00207978003809973
+  },
+  "repeat_baseline_relative_diff_pct": {
+    "net_thrust_kN": 3.818944436953374e-09,
+    "inlet_flow_kg_s": 1.091929818325826e-12
+  }
+}

@@ -605,6 +605,26 @@ input[type="range"]::-moz-range-thumb {
 .readouts i { font-style: normal; font-size: 8.5px; color: var(--muted); margin-left: 3px; }
 .readouts div.warn b { color: #ffc2a6; }
 .readouts div.alarm b { color: #ff8a94; }
+#operatingControls [hidden], #teachingCharts[hidden], #tempLegend[hidden] { display: none; }
+.reference-active .readouts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.reference-condition {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  font-size: 0.8rem;
+}
+.reference-condition span { color: var(--muted); }
+.reference-condition button {
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  padding: 4px 8px;
+  color: var(--text);
+  background: transparent;
+  cursor: pointer;
+}
 
 .presets { display: flex; gap: 6px; }
 .presets button {
@@ -648,9 +668,21 @@ input[type="range"]::-moz-range-thumb {
 #geometryLab summary { cursor: pointer; margin-bottom: 0.65rem; }
 #geometryLab p { font-size: 0.8rem; line-height: 1.45; }
 #geometryLab .sliders { margin-top: 0.65rem; }
+.geometry-subhead {
+  margin: 0.9rem 0 0.35rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+  font-size: 0.9rem;
+}
 .duct-diagram { position: relative; height: 24px; margin: 6px 12px; }
 .duct-reference { position: absolute; left: 0; top: 0; width: 50%; height: 100%; border-right: 1px dashed #c4d4e4; }
 .duct-span { position: absolute; left: 0; top: 6px; width: 50%; height: 12px; border: 1px solid #73e2ff; border-right-width: 4px; background: #244761; }
+.nozzle-section { display: flex; align-items: center; gap: 12px; margin-top: 8px; font-size: 0.76rem; color: var(--muted); }
+.nozzle-diagram { display: grid; place-items: center; width: 68px; height: 62px; flex: none; }
+.nozzle-diagram span { grid-area: 1 / 1; width: 48px; height: 48px; border-radius: 50%; }
+.nozzle-diagram .nozzle-base { outline: 1px dashed #ecc575; }
+.nozzle-diagram .nozzle-current { background: #1c4056; border: 1px solid #42c8ff; }
+.nozzle-diagram .nozzle-core { width: 22px; height: 22px; border: 1px solid #42c8ff; background: var(--panel-2); }
 
 /* ---------- footer ---------- */
 

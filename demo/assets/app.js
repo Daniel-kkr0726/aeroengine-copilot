@@ -188,6 +188,15 @@
   // ============================================================
 
   let scene, camera, renderer, engineRoot, clipPlane, fanReference;
+  let ductExperiment;
+  let ductSelected = false;
+  let nozzleRings;
+  // null 表示教学模型；数值表示已进入 pyCycle 标准巡航。
+  let nozzleAreaPercent = null;
+  const NOZZLE_REFERENCE = window.AERO_NOZZLE_REFERENCE;
+  const NOZZLE_BASELINE = NOZZLE_REFERENCE.evaluate(100);
+  const NOZZLE_INNER_RADIUS = 0.31;
+  const NOZZLE_OUTER_RADIUS = 0.69;
   let parts = {};
   let partMeshes = [];
   const caseMeshes = {};      // 机匣/外壳：跟着部件走、能接住点击，但不参与转子自转
@@ -324,7 +333,7 @@
       if (!g || state.selected === key) return;      // 高亮优先，选中件不被温度色覆盖
       tempColor(map[key], _tempOut);
       g.traverse((o) => {
-        if (o.isMesh && o.material && o.material.color) {
+        if (o.isMesh && o.material && o.material.color && !o.userData.fixedColor) {
           o.material.color.lerp(_tempOut, 0.15);      // 平滑过渡，拖滑杆时不闪
         }
       });
@@ -425,6 +434,8 @@
     engineRoot = new THREE.Group();
     scene.add(engineRoot);
     buildEngine();
+    buildDuctExperiment();
+    updateDuctExperiment();
 
     // B1：气流粒子。剖切要兼容，把 clipPlane 传进去（不给 C/D，只在内部用）
     if (window.AERO_FLOW) window.AERO_FLOW.init(scene, host, { clipPlane });
@@ -488,6 +499,82 @@
     const m = new THREE.Mesh(g, mat);
     m.rotation.z = Math.PI / 2;
     return m;
+  }
+
+  function buildDuctExperiment() {
+    const group = new THREE.Group();
+    group.name = 'duct-experiment';
+    group.position.set(-1, -0.95, 1.2);
+    const radius = 0.13;
+    const tube = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius, radius, 1, 32, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0x42c8ff, transparent: true, opacity: 0.26,
+        side: THREE.DoubleSide, depthWrite: false
+      })
+    );
+    tube.name = 'duct-tube';
+    tube.rotation.z = Math.PI / 2;
+    group.add(tube);
+    const ringEl = (color, thickness) => {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(radius, thickness, 8, 40),
+        new THREE.MeshBasicMaterial({ color })
+      );
+      ring.rotation.y = Math.PI / 2;
+      group.add(ring);
+      return ring;
+    };
+    ringEl(0x42c8ff, 0.014);
+    const reference = ringEl(0xecc575, 0.009);
+    reference.name = 'duct-baseline';
+    const outlet = ringEl(0x42c8ff, 0.018);
+    outlet.name = 'duct-outlet';
+    engineRoot.add(group);
+    ductExperiment = { group, tube, reference, outlet };
+  }
+
+  function readDuctResult(length = Number($('ductLength').value)) {
+    // Darcy–Weisbach：固定密度、平均流速、水力直径和 Darcy 摩擦因子。
+    const lossPerMeter = (0.02 / 0.20) * (1.2 * 30 ** 2 / 2);
+    return { lengthMeters: length, pressureLossPa: length * lossPerMeter };
+  }
+
+  function updateDuctExperiment() {
+    const slider = $('ductLength');
+    const length = Number(slider.value);
+    const baseline = Number(slider.defaultValue);
+    $('ductLengthValue').textContent = fmt(length, 2) + ' m';
+    $('ductSpan').style.width = (length / Number(slider.max) * 100) + '%';
+    $('ductLoss').textContent = '流道长度 ' + fmt(baseline, 2) + ' → ' + fmt(length, 2) + ' m\n' +
+      '基准压降 ' + fmt(readDuctResult(baseline).pressureLossPa, 1) + ' Pa → 当前 ' +
+        fmt(readDuctResult(length).pressureLossPa, 1) + ' Pa\n教学设定：ρ 1.2 kg/m³，流速 30 m/s，水力直径 0.20 m，摩擦因子 0.02。';
+    if (!ductExperiment) return;
+    const { group, tube, reference, outlet } = ductExperiment;
+    group.visible = $('geometryLab').open && nozzleAreaPercent === null;
+    tube.scale.y = length;
+    tube.position.x = length / 2;
+    tube.material.opacity = ductSelected ? 0.56 : 0.26;
+    reference.position.x = baseline;
+    reference.visible = length !== baseline;
+    outlet.position.x = length;
+  }
+
+  function setDuctLength(lengthMeters) {
+    const slider = $('ductLength');
+    if (!Number.isFinite(lengthMeters) || lengthMeters < Number(slider.min) || lengthMeters > Number(slider.max)) {
+      return { ok: false, error: '流道长度须在 0.50–2.00 m 内。' };
+    }
+    const before = readDuctResult();
+    const leftReference = leaveNozzleReference();
+    slider.value = fmt(lengthMeters, 2);
+    $('geometryLab').open = true;
+    if (state.selected) clearHighlight();
+    if (!ductSelected) flyTo(CAM_PRESETS.overview, 650);
+    ductSelected = true;
+    updateDuctExperiment();
+    if (leftReference) updateUI();
+    return { ok: true, before, after: readDuctResult() };
   }
 
   function groupFor(key) {
@@ -597,7 +684,7 @@
     fan.add(register(blades));
     fanReference = new THREE.Mesh(
       new THREE.TorusGeometry(0.72, 0.009, 8, 64),
-      new THREE.MeshBasicMaterial({ color: 0x73e2ff, transparent: true, opacity: 0.72 })
+      new THREE.MeshBasicMaterial({ color: 0xecc575, transparent: true, opacity: 0.78 })
     );
     fanReference.rotation.y = Math.PI / 2;
     fanReference.position.x = -2.45;
@@ -777,6 +864,27 @@
     ring2.position.x = 2.98;
     noz.add(register(ring2));
 
+    // 外涵喉道的参考截面。保持内半径，外半径按环形面积变化。
+    nozzleRings = new THREE.Group();
+    nozzleRings.name = 'nozzle-reference-rings';
+    nozzleRings.visible = false;
+    const throatOutline = (name, radius, color, offset) => {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(radius, 0.009, 8, 72),
+        new THREE.MeshBasicMaterial({ color, depthTest: false, depthWrite: false, transparent: true, toneMapped: false })
+      );
+      ring.name = name;
+      ring.userData.fixedColor = true;
+      ring.rotation.y = Math.PI / 2;
+      ring.position.x = 3.05 + offset;
+      ring.renderOrder = name === 'nozzle-current' ? 11 : 10;
+      nozzleRings.add(ring);
+    };
+    throatOutline('nozzle-inner', NOZZLE_INNER_RADIUS, 0x42c8ff, 0);
+    throatOutline('nozzle-base', NOZZLE_OUTER_RADIUS, 0xecc575, -0.035);
+    throatOutline('nozzle-current', NOZZLE_OUTER_RADIUS, 0x42c8ff, 0);
+    noz.add(nozzleRings);
+
     // 尾焰
     jet = new THREE.Mesh(
       new THREE.ConeGeometry(0.22, 1.1, 24, 1, true),
@@ -822,6 +930,11 @@
   }
 
   function highlight(key, requestNarration = false) {
+    if (key !== 'nozzle' && leaveNozzleReference()) updateUI();
+    if (ductSelected) {
+      ductSelected = false;
+      updateDuctExperiment();
+    }
     state.selected = key;
     Object.keys(parts).forEach((k) => {
       forEachPartMesh(k, (o) => {
@@ -909,6 +1022,19 @@
   }
 
   function renderPartCard(key, r, requestNarration = false) {
+    if (key === 'nozzle' && nozzleAreaPercent !== null) {
+      const result = NOZZLE_REFERENCE.evaluate(nozzleAreaPercent);
+      visiblePartNarrationKey = null;
+      $('pcName').textContent = '外涵喷口';
+      $('pcFanCondition').hidden = true;
+      showPartNarration('金色是基准喉道，青色是当前喉道。3D 轮廓按环形面积变化。', '标准巡航 · pyCycle 参考涡扇');
+      $('pcMetrics').innerHTML =
+        '<div><dt>喉道面积</dt><dd>100.0% → ' + fmt(nozzleAreaPercent, 1) + '%</dd></div>' +
+        '<div><dt>净推力</dt><dd>' + fmt(NOZZLE_BASELINE.netThrustKN, 2) + ' → ' + fmt(result.netThrustKN, 2) + ' kN</dd></div>' +
+        '<div><dt>整机入口流量</dt><dd>' + fmt(NOZZLE_BASELINE.inletFlowKgPerSec, 2) + ' → ' + fmt(result.inletFlowKgPerSec, 2) + ' kg/s</dd></div>';
+      $('partCard').hidden = false;
+      return;
+    }
     const meta = PART_META[key];
     const n = state.n1 / 100;
     const card = $('partCard');
@@ -1025,6 +1151,7 @@
 
     // 尾焰
     if (jet) {
+      jet.visible = nozzleAreaPercent === null;
       const s = clamp(r.F / 130, 0.25, 1.25);
       jet.scale.set(1, s, 1);
       jet.material.opacity = 0.08 + 0.22 * clamp(r.F / 130, 0, 1.2);
@@ -1033,7 +1160,7 @@
 
     // 鸟击抖动 + 风扇泛红
     faultT += dt;
-    if (state.fault) {
+    if (state.fault && nozzleAreaPercent === null) {
       engineRoot.position.x = Math.sin(faultT * 46) * 0.012;
       engineRoot.position.y = 0.1 + Math.cos(faultT * 37) * 0.008;
       parts.fan && parts.fan.traverse((o) => {
@@ -1107,6 +1234,7 @@
     const after = solve(true, diameter, 'cycle');
     $('fanComparison').textContent = [
       '基准直径 → 当前直径',
+      '风扇直径 1.00× → ' + fmt(diameter, 2) + '×',
       '推力 ' + fmt(before.F, 2) + ' → ' + fmt(after.F, 2) + ' kN',
       '燃油流量 ' + fmt(before.mf, 3) + ' → ' + fmt(after.mf, 3) + ' kg/s',
       '单位推力耗油率 ' + fmt(before.sfc, 2) + ' → ' + fmt(after.sfc, 2) + ' kg/(kN·h)',
@@ -1114,7 +1242,92 @@
     ].join('\n');
   }
 
+  function updateNozzleReferenceView(enabled) {
+    $('operatingControls').classList.toggle('reference-active', enabled);
+    $('referenceCondition').hidden = !enabled;
+    $('referenceFlowReadout').hidden = !enabled;
+    $('teachingSliders').hidden = enabled;
+    $('teachingCharts').hidden = enabled;
+    $('modelSeg').hidden = enabled;
+    $('tempLegend').hidden = enabled;
+    $('flowOn').disabled = enabled;
+    window.AERO_FLOW?.setEnabled(!enabled && $('flowOn').checked);
+    document.querySelectorAll('[data-teaching-readout]').forEach(card => { card.hidden = enabled; });
+    $('thrustLabel').textContent = enabled ? '参考净推力' : '推力';
+    $('nozzleStandard').disabled = enabled;
+    $('nozzleArea').disabled = !enabled;
+    $('nozzleRestore').disabled = !enabled;
+    $('nozzleSection').hidden = !enabled;
+    $('nozzleConditionStatus').textContent = enabled
+      ? '已进入标准巡航。调节面积会同步更新上方工况台。'
+      : '此实验需先进入标准巡航工况。';
+    nozzleRings.visible = enabled;
+    updateDuctExperiment();
+  }
+
+  function leaveNozzleReference() {
+    if (nozzleAreaPercent === null) return false;
+    nozzleAreaPercent = null;
+    $('nozzleArea').value = '100';
+    $('nozzleAreaValue').textContent = '100.0%';
+    $('nozzleComparison').textContent = '';
+    updateNozzleReferenceView(false);
+    return true;
+  }
+
+  function enterNozzleReference() {
+    nozzleAreaPercent = 100;
+    $('geometryLab').open = true;
+    window.AERO_NARRATOR?.close();
+    updateNozzleReferenceView(true);
+    flyTo(CAM_PRESETS.nozzle, 650);
+    return setNozzleArea(100);
+  }
+
+  function readNozzleSetting() {
+    return {
+      locked: nozzleAreaPercent !== null,
+      condition: NOZZLE_REFERENCE.condition,
+      areaPercent: nozzleAreaPercent,
+      performance: nozzleAreaPercent === null ? null : NOZZLE_REFERENCE.evaluate(nozzleAreaPercent)
+    };
+  }
+
+  function setNozzleArea(area) {
+    if (nozzleAreaPercent === null) {
+      return {
+        ok: false, code: 'NOZZLE_REFERENCE_REQUIRED',
+        error: '请先锁定喷口标准巡航。', requiredTool: 'set_nozzle_reference', requiredArgs: { locked: true }
+      };
+    }
+    if (!NOZZLE_REFERENCE.evaluate(area)) return { ok: false, error: '喷口面积须在基准的 98%–102% 内。' };
+    const before = readNozzleSetting();
+    area = Number(fmt(area, 1));
+    const result = NOZZLE_REFERENCE.evaluate(area);
+    nozzleAreaPercent = area;
+    $('nozzleArea').value = area;
+    $('nozzleAreaValue').textContent = fmt(area, 1) + '%';
+    $('oF').textContent = fmt(result.netThrustKN, 2);
+    $('oInletFlow').textContent = fmt(result.inletFlowKgPerSec, 2);
+    $('nozzleComparison').textContent = [
+      '基准 → 当前',
+      '喉道面积 100.0% → ' + fmt(area, 1) + '%',
+      '净推力 ' + fmt(NOZZLE_BASELINE.netThrustKN, 2) + ' → ' + fmt(result.netThrustKN, 2) + ' kN',
+      '整机入口流量 ' + fmt(NOZZLE_BASELINE.inletFlowKgPerSec, 2) + ' → ' + fmt(result.inletFlowKgPerSec, 2) + ' kg/s'
+    ].join('\n');
+
+    const innerSquared = NOZZLE_INNER_RADIUS ** 2;
+    const annularArea = NOZZLE_OUTER_RADIUS ** 2 - innerSquared;
+    const scale = Math.sqrt(innerSquared + area / 100 * annularArea) / NOZZLE_OUTER_RADIUS;
+    nozzleRings.getObjectByName('nozzle-current').scale.setScalar(scale);
+    $('nozzleOutline').style.transform = 'scale(' + (1 + (scale - 1) * 12) + ')';
+    if (state.selected !== 'nozzle') highlight('nozzle');
+    else renderPartCard('nozzle');
+    return { ok: true, before, after: readNozzleSetting() };
+  }
+
   function updateUI() {
+    if (nozzleAreaPercent !== null) return;
     const r = solve(true);
     $('vN1').textContent = fmt(state.n1, 0) + '%';
     $('vH').textContent = fmt(state.h, 0) + ' m';
@@ -1179,6 +1392,7 @@
   }
 
   function setState(patch, opts = {}) {
+    if (!opts.keepNozzleReference) leaveNozzleReference();
     Object.assign(state, patch);
     $('n1').value = state.n1;
     $('h').value = state.h;
@@ -1193,7 +1407,7 @@
 
   const EXTRA_DEFAULTS = { deltaISA: 0, bprScale: 1, etaFan: 1, etaComp: 1, etaTurb: 1 };
 
-  function applyPreset(name) {
+  function applyPreset(name, severity = 1) {
     const presets = {
       idle: { n1: 27, h: 0, ma: 0, t4: 1880, fault: false },
       cruise: { n1: 82, h: 10668, ma: 0.78, t4: 1820, fault: false },
@@ -1201,7 +1415,9 @@
       reset: { n1: 85, h: 0, ma: 0.25, t4: 1880, fault: false }
     };
     if (name === 'bird') {
-      setState(Object.assign({}, EXTRA_DEFAULTS, { n1: 85, h: 1200, ma: 0.32, t4: 1900, fault: true }));
+      setState(Object.assign({}, EXTRA_DEFAULTS, {
+        n1: 85, h: 1200, ma: 0.32, t4: 1900, fault: true, faultId: 'bird_strike', severity
+      }));
       highlight('fan');
       return 'bird';
     }
@@ -1212,6 +1428,7 @@
   // 工况平滑过渡：滑杆、曲线、3D 一起"动过去"，而不是"啪"一下跳。
   // 每帧只调 updateUI()，solve() 是微秒级，60fps 完全扛得住。
   function animateTo(target, ms = 1000) {
+    leaveNozzleReference();
     const from = { n1: state.n1, h: state.h, ma: state.ma, t4: state.t4 };
     const t0 = performance.now();
     (function step() {
@@ -1423,6 +1640,23 @@
 
   function ask(text) {
     if (!text) return;
+    const L = window.AERO_LLM;
+    if (L?.mentionsBirdStrikeClear(text)) {
+      const shouldClear = L.isBirdStrikeClearRequest(text);
+      if (shouldClear && L.handle(text)) return;
+      const faultActive = solve().fault === 'bird_strike';
+      addMsg('user', text.replace(/[<>&]/g, s => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[s])));
+      if (shouldClear) {
+        const cleared = ENGINE_UI.clearBirdStrike();
+        addMsg('bot', cleared.changed ? '已撤销模拟鸟击，保留原工况与几何。' : '当前未注入模拟鸟击。', {
+          calls: ['clear_bird_strike()']
+        });
+      } else {
+        const status = faultActive ? '当前模拟鸟击仍生效。' : '当前未注入模拟鸟击。';
+        addMsg('bot', status + '如需清除，请说「撤销鸟击」。', { calls: ['get_engine_state()'] });
+      }
+      return;
+    }
     const asksFaultStatus = /(?:是否|是不是|有没有|有无|正在|已经|当前|现在|刚才).*(?:鸟击|撞鸟)|(?:鸟击|撞鸟).*(?:了吗|了么|发生了没)/.test(text);
     const asksGeometryAndFault = /风扇.*(?:直径|大小|尺寸)/.test(text) && /鸟击|撞鸟/.test(text);
     const requestsFaultDemo = /(?:^|[，,。；;])\s*(?:请|帮我|给我|现在|再)*(?:模拟|注入|演示|复现|触发).*(?:鸟击|撞鸟)/.test(text);
@@ -1436,7 +1670,7 @@
     }
     // 支持一条可离线演示的明确指令。其他请求仍走通用助手。
     const resize = text.trim().match(/^(?:把|将)?风扇直径\s*(加大|增大|缩小|减小)\s*(\d+(?:\.\d+)?)\s*[%％][。！!]?$/);
-    if (resize) {
+    if (resize && !L?.isOnline()) {
       const sign = /加大|增大/.test(resize[1]) ? 1 : -1;
       addMsg('user', text.replace(/[<>&]/g, s => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[s])));
       const diameter = state.fanD * (1 + sign * Number(resize[2]) / 100);
@@ -1448,7 +1682,6 @@
       return;
     }
     // 统一入口：启用在线大模型时由 llm.js 接管，否则走本地规则引擎
-    const L = window.AERO_LLM;
     if (L && L.handle(text)) return;
     askLocal(text);
   }
@@ -1501,26 +1734,25 @@
 
   function bindUI() {
     $('geometryLab').addEventListener('toggle', updateFanExperiment);
+    $('geometryLab').addEventListener('toggle', updateDuctExperiment);
     $('fanDiameter').addEventListener('input', e => ENGINE_UI.setCondition({ fanD: Number(e.target.value) }));
     $('fanExample').addEventListener('click', () => ENGINE_UI.setCondition({ fanD: 1.08 }));
     $('fanRestore').addEventListener('click', () => ENGINE_UI.setCondition({ fanD: 1 }));
     const ductLength = $('ductLength');
-    ductLength.addEventListener('input', updateDuctExperiment);
-    $('ductRestore').addEventListener('click', () => {
+    ductLength.addEventListener('input', () => setDuctLength(Number(ductLength.value)));
+    const restoreDuct = () => {
       ductLength.value = ductLength.defaultValue;
+      ductSelected = false;
       updateDuctExperiment();
-    });
+    };
+    $('ductRestore').addEventListener('click', restoreDuct);
+    document.querySelector('[data-preset="reset"]').addEventListener('click', restoreDuct);
     updateDuctExperiment();
+    $('nozzleStandard').addEventListener('click', () => ENGINE_UI.setNozzleReference(true));
+    $('exitNozzleReference').addEventListener('click', () => ENGINE_UI.setNozzleReference(false));
+    $('nozzleArea').addEventListener('input', e => setNozzleArea(Number(e.target.value)));
+    $('nozzleRestore').addEventListener('click', () => setNozzleArea(100));
 
-    function updateDuctExperiment() {
-      const length = Number(ductLength.value);
-      // Darcy–Weisbach：固定密度、平均流速、水力直径和 Darcy 摩擦因子。
-      const lossPerMeter = (0.02 / 0.20) * (1.2 * 30 ** 2 / 2);
-      $('ductLengthValue').textContent = fmt(length, 2) + ' m';
-      $('ductSpan').style.width = (length / Number(ductLength.max) * 100) + '%';
-      $('ductLoss').textContent = '基准压降 ' + fmt(lossPerMeter, 1) + ' Pa → 当前 ' +
-        fmt(length * lossPerMeter, 1) + ' Pa\n教学设定：ρ 1.2 kg/m³，流速 30 m/s，水力直径 0.20 m，摩擦因子 0.02。';
-    }
     // 图表画布注册
     document.querySelectorAll('canvas[data-chart]').forEach((c) => {
       chartCanvases[c.dataset.chart] = c;
@@ -1696,6 +1928,21 @@
   //    铁律：任何函数都不许抛异常，一律返回 { ok: true / false, ... }
   // ============================================================
   window.ENGINE_UI = {
+    getGeometryState() {
+      return { fanDiameterRatio: state.fanD, duct: readDuctResult(), nozzle: readNozzleSetting() };
+    },
+    setDuctLength,
+    setNozzleArea,
+    setNozzleReference(locked) {
+      if (typeof locked !== 'boolean') return { ok: false, error: 'locked 必须为布尔值。' };
+      const before = readNozzleSetting();
+      if (locked && !before.locked) enterNozzleReference();
+      if (!locked && leaveNozzleReference()) {
+        clearHighlight();
+        updateUI();
+      }
+      return { ok: true, before, after: readNozzleSetting() };
+    },
     // 1) 高亮部件；传 null 表示取消高亮；ms > 0 表示过一会儿自动取消
     highlightPart(part, ms = 0) {
       if (part === null || part === undefined) { clearHighlight(); return { ok: true }; }
@@ -1772,10 +2019,15 @@
         if (patch.t4 !== a.t4) clamped.push('T4 超出教学包线，已限幅到 ' + patch.t4.toFixed(0) + ' K');
       }
       if (!Object.keys(patch).length) return { ok: false, error: 'no valid parameter' };
+      const fanResized = patch.fanD !== undefined && patch.fanD !== state.fanD;
       setState(patch);
       if (patch.fanD !== undefined) {
         $('geometryLab').open = true;
         updateFanExperiment();
+        if (fanResized && state.selected !== 'fan') {
+          highlight('fan');
+          flyTo(CAM_PRESETS.fan, 650);
+        }
       }
       return {
         ok: true,
@@ -1811,16 +2063,20 @@
       return params ? SIM.runSimulation(params) : solve(true);
     },
 
+    clearBirdStrike() {
+      const wasActive = solve(true).fault === 'bird_strike';
+      setState({ fault: false, faultId: null, simulationFault: null, severity: 0 }, { keepNozzleReference: true });
+      return { ok: true, changed: wasActive, fault: null, severity: 0 };
+    },
+
     // 6) 故障注入
     injectFault(id, severity) {
       if (id !== 'bird_strike' && id !== 'fan_damage') {
         return { ok: false, error: 'unknown fault: ' + id, allowed: ['bird_strike', 'fan_damage'] };
       }
-      state.faultId = id;
-      applyPreset('bird');
-      state.severity = clamp(typeof severity === 'number' ? severity : 1, 0, 1);
-      updateUI();
-      emitState();
+      const strength = Number.isFinite(severity) ? clamp(severity, 0, 1) : 1;
+      if (strength === 0) return this.clearBirdStrike();
+      applyPreset('bird', strength);
       return { ok: true, fault: 'bird_strike', severity: state.severity };
     },
 
