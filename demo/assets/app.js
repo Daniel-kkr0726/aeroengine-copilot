@@ -190,6 +190,7 @@
   let scene, camera, renderer, engineRoot, clipPlane, fanReference;
   let parts = {};
   let partMeshes = [];
+  const caseMeshes = {};      // 机匣/外壳：跟着部件走、能接住点击，但不参与转子自转
   let labels = {};
   let jet;
   let nacelleMesh = null;     // 短舱：不在 5 个部件组里，爆炸/剖切时要单独处理
@@ -272,7 +273,10 @@
   function applyExplode() {
     const k = state.explode || 0;
     Object.keys(EXPLODE_OFFSET).forEach((key) => {
-      if (parts[key]) parts[key].position.x = EXPLODE_OFFSET[key] * k * 1.6;
+      const dx = EXPLODE_OFFSET[key] * k * 1.6;
+      if (parts[key]) parts[key].position.x = dx;
+      // 机匣跟着自己的部件走，不然炸开后叶片飞了、壳子还钉在原地
+      (caseMeshes[key] || []).forEach((m) => { m.position.x = m.userData.baseX + dx; });
     });
     // 短舱是半透明的外壳，炸开时要淡下去，否则看着像没动
     if (nacelleMesh && nacelleMesh.material) {
@@ -499,6 +503,20 @@
     return mesh;
   }
 
+  // 机匣不是转子：不能塞进 parts[key]（会跟着自转），但必须能点中、也要跟着爆炸位移
+  function attachCase(mesh, key) {
+    mesh.userData.part = key;
+    mesh.userData.baseX = mesh.position.x;
+    if (!caseMeshes[key]) caseMeshes[key] = [];
+    caseMeshes[key].push(mesh);
+    return register(mesh);
+  }
+
+  function forEachPartMesh(key, fn) {
+    if (parts[key]) parts[key].traverse(fn);
+    (caseMeshes[key] || []).forEach(fn);
+  }
+
   function buildEngine() {
     // 短舱
     const nacelleMat = new THREE.MeshStandardMaterial({
@@ -609,6 +627,7 @@
     fanCase.rotation.z = Math.PI / 2;
     fanCase.position.x = -2.45;
     engineRoot.add(fanCase);
+    attachCase(fanCase, 'fan');
 
     // 外涵气流
     const bypass = new THREE.Mesh(
@@ -661,6 +680,7 @@
     lpcCase.rotation.z = Math.PI / 2;          // +Y → −X，所以 r0 落在进气侧
     lpcCase.position.x = (LPC_CASE.x0 + LPC_CASE.x1) / 2;
     engineRoot.add(lpcCase);
+    attachCase(lpcCase, 'lpc');
     for (let s = 0; s < 4; s++) {
       const x = -1.85 + s * 0.34;
       const rHub = 0.19 + 0.02 * s;              // 与轮盘半径一致，叶根不悬空
@@ -693,6 +713,7 @@
     combCase.position.x = 0.22;
     combCase.geometry = new THREE.CylinderGeometry(0.6, 0.6, 0.8, 48, 1, true);
     engineRoot.add(combCase);
+    attachCase(combCase, 'combustor');
     const torus = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.135, 18, 48), combMat);
     torus.rotation.y = Math.PI / 2;
     torus.position.x = 0.2;
@@ -720,6 +741,7 @@
     hptCase.position.x = 1.2;
     hptCase.geometry = new THREE.CylinderGeometry(0.58, 0.56, 0.95, 48, 1, true);
     engineRoot.add(hptCase);
+    attachCase(hptCase, 'hpt');
     for (let s = 0; s < 3; s++) {
       const x = 0.95 + s * 0.26;
       const disk = cylinder(0.28, 0.28, 0.12, hptMat, 28);
@@ -802,7 +824,7 @@
   function highlight(key, requestNarration = false) {
     state.selected = key;
     Object.keys(parts).forEach((k) => {
-      parts[k].traverse((o) => {
+      forEachPartMesh(k, (o) => {
         if (!o.isMesh || !o.material || !o.material.emissive) return;
         const mat = o.material;
         if (k === key) {
@@ -822,7 +844,7 @@
     state.selected = null;
     visiblePartNarrationKey = null;
     Object.keys(parts).forEach((k) => {
-      parts[k].traverse((o) => {
+      forEachPartMesh(k, (o) => {
         if (!o.isMesh || !o.material || !o.material.emissive) return;
         const mat = o.material;
         mat.emissive.setHex(mat.userData.baseEmissive || 0);
@@ -878,9 +900,10 @@
     llm.requestPartNarration(part, result).then(text => {
       rememberPartNarration(key, text);
       if (visiblePartNarrationKey === key) showPartNarration(text, 'AI 工况讲解 · 已缓存', true);
-    }).catch(() => {
+    }).catch(err => {
+      const reason = err && err.message ? String(err.message).slice(0, 28) : '请求失败';
       if (visiblePartNarrationKey === key) {
-        showPartNarration(intro, '本地讲解 · 在线讲解暂不可用，点击部件可重试');
+        showPartNarration(intro, '本地讲解 · 在线讲解暂不可用（' + reason + '），点一次部件可重试');
       }
     }).finally(() => partNarrationRequests.delete(key));
   }
@@ -1034,6 +1057,8 @@
 
     applyTempColors(r);
     if (window.AERO_FLOW) window.AERO_FLOW.update(dt, state, r);
+    // 声音（内部 90 ms 节流，跟着工况与相机距离实时变）
+    if (window.AERO_SOUND) window.AERO_SOUND.update(state, r, { dist: orbit.r });
 
     applyExplode();
     updateLabels();
@@ -1545,6 +1570,14 @@
         if (window.AERO_FLOW && typeof window.AERO_FLOW.setEnabled === 'function') {
           window.AERO_FLOW.setEnabled(e.target.checked);
         }
+      });
+    }
+
+    // 发动机声音开关（默认关；必须由这次点击触发 AudioContext.resume）
+    if ($('soundOn') && window.AERO_SOUND) {
+      $('soundOn').checked = window.AERO_SOUND.isEnabled();
+      $('soundOn').addEventListener('change', (e) => {
+        window.AERO_SOUND.setEnabled(e.target.checked);
       });
     }
 

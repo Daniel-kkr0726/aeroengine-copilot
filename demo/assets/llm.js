@@ -536,12 +536,25 @@
     return JSON.stringify([fact.condition, fact.severity, fact.performance, fact.stations]);
   }
 
+  // 无故障时只丢弃"断言存在损伤/鸟击"的整句；带否定的句子要保留，
+  // 否则模型写一句"不能据此判断叶片损伤"就会被整段丢掉，部件卡显示"在线讲解暂不可用"。
+  var NARRATION_DAMAGE = /(?:风扇|叶片|压气机|涡轮|发动机|核心机)[^。；;\n]{0,10}(?:受损|损伤|断裂|故障)/;
+  var NARRATION_BIRD = /鸟击|撞鸟|吸鸟|鸟撞|鸟类撞击|bird\s*strike|异物(?:撞击|吸入)/i;
+  var NARRATION_NEGATION = /不|未|无|非|没有|并非|避免|防止|切勿|不要/;
+
+  function narrationSentenceAssertsDamage(sentence) {
+    var hit = sentence.match(NARRATION_DAMAGE) || sentence.match(NARRATION_BIRD);
+    if (!hit) return false;
+    return !NARRATION_NEGATION.test(sentence.slice(0, hit.index));
+  }
+
   function readNarrationText(data, fault) {
     var content = data?.choices?.[0]?.message?.content;
     var text = typeof content === 'string' ? content.trim() : '';
-    // 无故障时，含鸟击或损伤描述的文案交给本地播报替代。
-    if (fault !== 'bird_strike' && /鸟击|撞鸟|吸鸟|鸟撞|鸟类撞击|bird\s*strike|异物(?:撞击|吸入)|(?:风扇|叶片).{0,8}(?:受损|损伤|断裂|故障)/i.test(text)) return '';
-    return text;
+    if (!text || fault === 'bird_strike') return text;
+    return text.split(/(?<=[。；;!?！？\n])/).filter(function (sentence) {
+      return !narrationSentenceAssertsDamage(sentence);
+    }).join('').trim();
   }
 
   function refreshNarratorOffline(snap) {
