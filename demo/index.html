@@ -106,7 +106,7 @@
       </div>
     </div>
 
-    <div class="charts">
+    <div class="charts" id="teachingCharts">
       <article class="chart-card">
         <header><h3>推力</h3><span>kN · 随 N1</span></header>
         <canvas data-chart="thrust"></canvas>
@@ -165,7 +165,7 @@
       </div>
 
       <div class="controls-scroll" role="region" aria-labelledby="controlsTitle" tabindex="0">
-      <div class="sliders">
+      <div class="sliders" id="teachingSliders">
         <label>
           <span>油门 N1 <b id="vN1">85%</b></span>
           <input id="n1" type="range" min="20" max="100" step="0.5" value="85">
@@ -184,11 +184,17 @@
         </label>
       </div>
 
+      <div class="reference-condition" id="referenceCondition" hidden>
+        <strong>标准巡航 · pyCycle 参考涡扇</strong>
+        <span>高度 35,000 ft（10,668 m） · Ma 0.80 · T4 1,587 K</span>
+        <button type="button" id="exitNozzleReference">回到教学工况</button>
+      </div>
       <div class="readouts">
-        <div><span>推力</span><b id="oF">–</b><i>kN</i></div>
-        <div><span>EGT</span><b id="oEgt">–</b><i>°C</i></div>
-        <div><span>SFC</span><b id="oSfc">–</b><i>kg/(kN·h)</i></div>
-        <div><span>裕度</span><b id="oSm">–</b><i>%</i></div>
+        <div><span id="thrustLabel">推力</span><b id="oF">–</b><i>kN</i></div>
+        <div id="referenceFlowReadout" hidden><span>整机入口流量</span><b id="oInletFlow">–</b><i>kg/s</i></div>
+        <div data-teaching-readout><span>EGT</span><b id="oEgt">–</b><i>°C</i></div>
+        <div data-teaching-readout><span>SFC</span><b id="oSfc">–</b><i>kg/(kN·h)</i></div>
+        <div data-teaching-readout><span>裕度</span><b id="oSm">–</b><i>%</i></div>
       </div>
 
       <div class="presets">
@@ -211,7 +217,7 @@
           <button id="fanExample" type="button">示例：直径 +8%</button>
           <button id="fanRestore" type="button">恢复直径</button>
         </div>
-        <p>青色圆环表示原直径。使用同一 0D 循环比较两个尺寸，固定当前工况、涵道比和部件效率。</p>
+        <p>金色圆环表示基准直径。使用同一 0D 循环比较两个尺寸，固定当前工况、涵道比和部件效率。</p>
         <output id="fanComparison" class="bench-out geometry-output" for="fanDiameter"></output>
         <div class="sliders">
           <label for="ductLength">
@@ -224,8 +230,28 @@
           <div id="ductSpan" class="duct-span"></div>
         </div>
         <button id="ductRestore" type="button">恢复流道长度</button>
-        <p>固定截面与入口流动条件，观察移动下游端后这段流道的压降。</p>
+        <p>青色 3D 流道为独立教学示意，金色圆环标记基准出口。滑杆移动出口，展示固定截面与入口条件下的局部压降。</p>
         <output id="ductLoss" class="bench-out geometry-output" for="ductLength"></output>
+        <h3 class="geometry-subhead">外涵喷口面积 · 参考涡扇</h3>
+        <p id="nozzleConditionStatus" role="status">此实验需先进入标准巡航工况。</p>
+        <button id="nozzleStandard" type="button">切换到标准巡航</button>
+        <div class="sliders">
+          <label for="nozzleArea">
+            <span>外涵喷口喉道面积 <output id="nozzleAreaValue" for="nozzleArea">100.0%</output></span>
+            <input id="nozzleArea" type="range" min="98" max="102" step="0.1" value="100" aria-describedby="nozzleConditionStatus" disabled>
+          </label>
+        </div>
+        <button id="nozzleRestore" type="button" disabled>恢复喷口面积</button>
+        <div id="nozzleSection" class="nozzle-section" hidden>
+          <div class="nozzle-diagram" aria-hidden="true">
+            <span class="nozzle-current" id="nozzleOutline"></span>
+            <span class="nozzle-base"></span>
+            <span class="nozzle-core"></span>
+          </div>
+          <span>喉道截面 · 金色基准 / 青色当前 · 半径差放大 12 倍</span>
+        </div>
+        <output id="nozzleComparison" class="bench-out geometry-output" for="nozzleArea"></output>
+        <p>样本范围 98%–102%。4 个留出点相对参考求解的最大误差：净推力 0.0062%，入口流量 0.0021%。</p>
       </details>
       <div class="bench">
         <button id="benchBtn">测一下：循环 vs 代理</button>
@@ -250,6 +276,7 @@
 <script src="assets/teaching_script.js"></script>
 <script src="assets/tools.js"></script>
 <script src="assets/router.js"></script>
+<script src="assets/nozzle_reference.js"></script>
 <script src="assets/app.js"></script>
 <script src="assets/teaching_ui.js"></script>
 <script src="assets/md.js"></script>

@@ -136,6 +136,14 @@
       if (!UI) return { ok: false, error: 'ENGINE_UI 未加载' };
       var st = UI.getState();
       var r = UI.getResult();
+      var geometry = UI.getGeometryState?.();
+      if (geometry?.nozzle.locked) {
+        return {
+          ok: true, model: 'pycycle_reference', condition: geometry.nozzle.condition,
+          performance: geometry.nozzle.performance, geometry: geometry,
+          teachingFault: r.fault || null
+        };
+      }
       return {
         ok: true,
         condition: { n1: n1(st.n1), h: n1(st.h), ma: n1(st.ma), t4: n1(st.t4), fanD: st.fanD },
@@ -144,10 +152,43 @@
         faultImpact: r.faultImpact || null,
         alerts: r.alerts || [],
         model: r.model,
+        geometry: geometry,
         performance: { F_kN: n1(r.F), egt_C: n1(r.egt), sfc: n1(r.sfc), smHpc_pct: n1(r.smHpc), smFan_pct: n1(r.smFan) },
         limits: { egt_redline_C: 950, sm_warn_pct: 10 },
         envelope: { n1: [20, 100], h: [0, 11000], ma: [0, 0.85], t4: [1600, 1950] }
       };
+    },
+
+    set_fan_diameter: function (a) {
+      var UI = window.ENGINE_UI;
+      if (!UI) return { ok: false, error: 'ENGINE_UI 未加载' };
+      var hasRatio = a?.diameterRatio !== undefined;
+      var hasChange = a?.changePercent !== undefined;
+      if (hasRatio === hasChange || !Number.isFinite(hasRatio ? a.diameterRatio : a?.changePercent)) {
+        return { ok: false, error: '只能提供一个数值参数：diameterRatio 或 changePercent。' };
+      }
+      var diameterBefore = UI.getState().fanD;
+      var ratio = hasRatio ? a.diameterRatio : diameterBefore * (1 + a.changePercent / 100);
+      // 去掉相对百分比运算的二进制浮点尾差，再由工况台校验边界。
+      var result = SKILLS.set_condition({ fanD: Number(ratio.toPrecision(14)) });
+      if (!result.ok) return result;
+      return Object.assign(result, { diameterBefore: diameterBefore, diameterAfter: result.applied.fanD });
+    },
+
+    set_duct_length: function (a) {
+      return window.ENGINE_UI?.setDuctLength?.(a?.lengthMeters) ?? { ok: false, error: '流道实验未加载' };
+    },
+
+    set_nozzle_reference: function (a) {
+      return window.ENGINE_UI?.setNozzleReference?.(a?.locked) ?? { ok: false, error: '喷口实验未加载' };
+    },
+
+    set_nozzle_area: function (a) {
+      return window.ENGINE_UI?.setNozzleArea?.(a?.areaPercent) ?? { ok: false, error: '喷口实验未加载' };
+    },
+
+    clear_bird_strike: function () {
+      return window.ENGINE_UI?.clearBirdStrike?.() ?? { ok: false, error: '故障控制未加载' };
     },
 
     set_condition: function (a) {
@@ -224,6 +265,7 @@
         return { ok: false, error: '风扇直径须为基准的 0.90—1.10 倍' };
       }
       var preview = !!(a && Object.keys(a).length);
+      if (!preview && currentNozzleReference()) return SKILLS.get_engine_state();
       var r = UI.runSimulation(preview ? Object.assign({}, UI.getState(), a) : null);
       if (!r || r.ok === false) return { ok: false, error: (r && r.error) || '求解失败' };
       return {
@@ -291,6 +333,7 @@
 
     // C1：返回结构化状态事实（在线 LLM 与离线播报模板共用同一份数据源）
     narrate_state: function () {
+      if (currentNozzleReference()) return SKILLS.get_engine_state();
       var fact = buildNarrationFact();
       if (!fact.ok) return fact;
       return fact;
@@ -319,7 +362,7 @@
 
   // OpenAI 兼容的 tools schema
   var TOOL_SCHEMA = [
-    fn('get_engine_state', '读取当前发动机工况与性能（推力/EGT/SFC/喘振裕度）。讲解前建议先调一次。', {}),
+    fn('get_engine_state', '读取当前工况台和几何参数。喷口标准巡航锁定时返回 pyCycle 参考净推力和入口流量。', {}),
     fn('narrate_state', '读取当前发动机结构化状态事实（风险等级、距红线/黄线余量、变化项与提示），用于基于真实状态讲解。', {}),
     fn('set_condition', '把工况设成指定绝对值。观众说"飞到一万米""油门给到 100%"时用。', {
       n1: num('油门/低压转速 N1，百分比，20—100'),
@@ -328,6 +371,19 @@
       t4: num('涡轮前温度设定，K，1600—1950'),
       fanD: num('几何实验的风扇直径相对基准的绝对倍率，0.90—1.10')
     }),
+    fn('set_fan_diameter', '修改风扇直径并高亮风扇。只提供一个参数。目标为基准的 1.08 倍时用 diameterRatio，较当前增大 8% 时用 changePercent。', {
+      diameterRatio: num('相对基准的直径倍率，0.90–1.10', 0.90, 1.10),
+      changePercent: num('相对当前直径的带符号百分数，例如 8 或 -5。结果仍须在基准的 0.90–1.10 倍内。')
+    }),
+    fn('set_duct_length', '调整连接流道长度并高亮流道。返回调整前后的局部压降。', {
+      lengthMeters: num('目标长度，单位 m', 0.50, 2.00)
+    }, ['lengthMeters']),
+    fn('set_nozzle_reference', '锁定或退出喷口标准巡航。切换到锁定态后才能调喉道面积；重复锁定保持已设面积。', {
+      locked: { type: 'boolean', description: 'true 锁定 pyCycle 标准巡航，false 回到教学工况' }
+    }, ['locked']),
+    fn('set_nozzle_area', '设置外涵喷口喉道面积，返回前后参考净推力和入口流量。必须先调用 set_nozzle_reference(locked=true) 或确认已锁定。', {
+      areaPercent: num('目标面积占基准面积的百分数。102 表示基准的 102%，不是增量。', 98, 102)
+    }, ['areaPercent']),
     fn('adjust_condition', '在当前工况上做相对调整，返回调整前后的性能差（diff）。观众说"马力大一点""再热一点""稍微收油门"时用这个，不要自己算。', {
       deltaN1: num('转速增量(%)，如 +5'),
       deltaH: num('高度增量(m)，如 +2000'),
@@ -355,6 +411,7 @@
     fn('inject_fault', '注入鸟击故障，演示故障链与性能衰退。', {
       severity: num('严重度 0—1，1 为严重')
     }),
+    fn('clear_bird_strike', '撤销当前模拟鸟击，保留工况和几何参数。用于“取消鸟击”“解除鸟击故障”。', {}),
     fn('start_tour', '开始分步讲解（5 站：风扇/压气机/燃烧室/涡轮/喷管）。', {
       index: num('从第几站开始，0 起')
     }),
@@ -364,11 +421,14 @@
     })
   ];
 
-  function fn(name, desc, props) {
+  function fn(name, desc, props, required) {
     var parameters = { type: 'object', properties: props || {} };
+    if (required) parameters.required = required;
     return { type: 'function', function: { name: name, description: desc, parameters: parameters } };
   }
-  function num(d) { return { type: 'number', description: d }; }
+  function num(d, minimum, maximum) {
+    return minimum === undefined ? { type: 'number', description: d } : { type: 'number', description: d, minimum: minimum, maximum: maximum };
+  }
   function str(d, en) { return { type: 'string', description: d, enum: en }; }
 
   // ============================ 系统提示词 ============================
@@ -387,6 +447,8 @@
     '8. 区分模拟故障与阈值告警。在教学模型里，喘振裕度低于下限才触发对应告警，已注入故障可以和未触发某项告警同时成立。',
     '9. 只处理教学仿真。用户问原理时调用 explain，问当前工况时调用 get_engine_state。不要冒充真机操作或提供真实执行指令。',
     '10. fanD 是几何设定。当前故障只按仿真返回的 fault 字段报告，不能从直径、流量或推力变化推断鸟击。查询状态不调用 inject_fault。',
+    '11. 改风扇直径用 set_fan_diameter，改连接流道长度用 set_duct_length。改喷口面积前先确认参考巡航已锁定；未锁定时先调用 set_nozzle_reference(locked=true)，再调用 set_nozzle_area。标准巡航读数使用 pyCycle 参考结果。',
+    '12. 用户要求停止、解除或撤销模拟鸟击时调用 clear_bird_strike。保留当前工况和几何，不能用全局复位代替。',
     HIGHLIGHT_GUIDANCE,
     '',
     '【风格】像一个热练的试车台工程师：短、准、有数。'
@@ -424,6 +486,11 @@
   }
 
   function buildStateBlock(snapInput) {
+    var geometry = window.ENGINE_UI?.getGeometryState?.();
+    if (geometry?.nozzle.locked) {
+      return '【当前工况台】喷口标准巡航已锁定。' + formatNozzleCondition(geometry.nozzle) +
+        '。' + formatNozzleReadouts(geometry.nozzle) + '。';
+    }
     var snap = readLiveSnapshot(snapInput);
     if (!snap || !snap.state || !snap.result) return '';
     var st = snap.state, r = snap.result;
@@ -438,6 +505,9 @@
       lines.push('截面温度：T3=' + r.stations.t3C + ' °C，T4=' + r.stations.t4C + ' °C，T45=' + r.stations.t45C + ' °C，T5=' + r.stations.t5C + ' °C');
     }
     lines.push('几何设定：风扇直径倍率=' + (st.fanD ?? 1));
+    if (geometry) {
+      lines.push('流道长度=' + geometry.duct.lengthMeters + ' m；喷口标准巡航未锁定。');
+    }
     if (faultActive && r.faultImpact && r.faultImpact.targetPart === 'fan') {
       lines.push('模拟鸟击的局部影响：风扇喘振裕度下降 ' + n1(r.faultImpact.fanSurgeMarginLossPctPoints) + ' 个百分点。');
     }
@@ -561,6 +631,12 @@
     var nar = window.AERO_NARRATOR;
     if (narratorBusy || !nar || typeof nar.render !== 'function') return;
     if (typeof nar.isOpen === 'function' && !nar.isOpen()) return;
+    var nozzle = currentNozzleReference();
+    if (nozzle) {
+      nar.render(renderRich(formatNozzleCondition(nozzle) + '。' + formatNozzleReadouts(nozzle) + '。'),
+        { src: 'offline', calls: ['get_engine_state'] });
+      return;
+    }
     var fact = buildNarrationFact(snap);
     if (narratorOnlineState === narrationStateKey(fact)) return;
     narratorOnlineState = null;
@@ -584,6 +660,12 @@
   async function onNarrateRequest() {
     var nar = window.AERO_NARRATOR;
     if (!nar || typeof nar.render !== 'function' || narratorBusy) return;
+    var nozzle = currentNozzleReference();
+    if (nozzle) {
+      if (typeof nar.open === 'function') nar.open();
+      refreshNarratorOffline();
+      return;
+    }
     var fact = buildNarrationFact();
     if (typeof nar.open === 'function') nar.open();
     narratorOnlineState = null;
@@ -811,9 +893,14 @@
     ['n1', 'N1', 0, '%'], ['h', '高度', 0, ' m'], ['ma', '马赫数', 2, ''], ['t4', 'T4', 0, ' K'],
     ['fanD', '风扇直径', 2, '×']
   ];
-  var MUTATION_TOOLS = { set_condition: true, adjust_condition: true, inject_fault: true };
+  var MUTATION_TOOLS = {
+    set_condition: true, adjust_condition: true, inject_fault: true, clear_bird_strike: true,
+    set_fan_diameter: true, set_duct_length: true, set_nozzle_reference: true, set_nozzle_area: true
+  };
   var TOOL_LABELS = {
     set_condition: '设置工况', adjust_condition: '调整工况', inject_fault: '模拟鸟击',
+    set_fan_diameter: '调整风扇直径', set_duct_length: '调整流道长度',
+    set_nozzle_reference: '喷口标准巡航', set_nozzle_area: '调整喷口面积', clear_bird_strike: '撤销鸟击',
     set_camera: '切换机位', set_cutaway: '切换剖面', highlight_part: '高亮部件',
     start_tour: '开始分步讲解', next_step: '切换讲解步骤', get_engine_state: '读取工况',
     narrate_state: '读取状态', explain: '查询原理', run_simulation: '仿真求解', analyze_safety: '计算余量'
@@ -822,6 +909,31 @@
   function readPanelResult() {
     var UI = window.ENGINE_UI;
     return UI ? UI.getResult() : null;
+  }
+
+  function currentNozzleReference() {
+    var nozzle = window.ENGINE_UI?.getGeometryState?.()?.nozzle;
+    return nozzle?.locked ? nozzle : null;
+  }
+
+  function formatNozzleCondition(nozzle) {
+    var c = nozzle.condition;
+    return 'pyCycle 参考涡扇，' + c.altitudeFt + ' ft，Ma ' + c.mach.toFixed(2) + '，T4 ' + c.t4K + ' K';
+  }
+
+  function formatNozzleReadouts(nozzle) {
+    return '喉道面积 ' + nozzle.areaPercent.toFixed(1) + '%，参考净推力 ' +
+      nozzle.performance.netThrustKN.toFixed(2) + ' kN，整机入口流量 ' +
+      nozzle.performance.inletFlowKgPerSec.toFixed(2) + ' kg/s';
+  }
+
+  function mentionsBirdStrikeClear(text) {
+    return /(?:撤销|取消|清除|解除|关闭|关掉|停止|移除|退出).{0,15}(?:鸟击|撞鸟|吸鸟|故障)|(?:鸟击|撞鸟|吸鸟|故障).{0,15}(?:撤销|取消|清除|解除|关闭|关掉|停止|移除|退出)|恢复(?:正常|健康)|(?:undo|clear|cancel|remove|stop).{0,24}bird[ -]?strike/i.test(text);
+  }
+
+  function isBirdStrikeClearRequest(text) {
+    return mentionsBirdStrikeClear(text) &&
+      !/(如何|怎么|怎样|是否已|有没有|是否支持|how (?:to|do)).{0,12}(撤销|取消|清除|解除|关闭|关掉|停止|移除|退出|undo|clear|cancel|remove)|(?:撤销|清除|取消|解除).{0,10}(?:了吗|了么)/i.test(text);
   }
 
   function formatCondition(inputs) {
@@ -856,7 +968,21 @@
       var label = TOOL_LABELS[entry.name] || '未知工具';
       var out = entry.out;
       if (!out || !out.ok) {
-        lines.push('**' + label + '未完成**，详情见决策轨迹。');
+        lines.push('**' + label + '未完成**。' + (out?.error || '详情见决策轨迹。'));
+      } else if (entry.name === 'set_duct_length') {
+        lines.push('**' + label + '** · 长度 ' + out.before.lengthMeters.toFixed(2) + ' → ' +
+          out.after.lengthMeters.toFixed(2) + ' m，局部压降 ' + out.before.pressureLossPa.toFixed(1) +
+          ' → ' + out.after.pressureLossPa.toFixed(1) + ' Pa。');
+      } else if (entry.name === 'set_nozzle_reference') {
+        lines.push(out.after.locked ? '**喷口标准巡航已锁定** · ' + formatNozzleCondition(out.after) + '。' : '**已回到教学工况** · 喷口面积已锁定。');
+      } else if (entry.name === 'set_nozzle_area') {
+        lines.push('**' + label + '** · 喉道面积 ' + out.before.areaPercent.toFixed(1) + ' → ' +
+          out.after.areaPercent.toFixed(1) + '%，参考净推力 ' + out.before.performance.netThrustKN.toFixed(2) +
+          ' → ' + out.after.performance.netThrustKN.toFixed(2) + ' kN，整机入口流量 ' +
+          out.before.performance.inletFlowKgPerSec.toFixed(2) + ' → ' +
+          out.after.performance.inletFlowKgPerSec.toFixed(2) + ' kg/s。');
+      } else if (entry.name === 'clear_bird_strike') {
+        lines.push(out.changed ? '**已撤销模拟鸟击** · 保留原工况与几何。' : '**当前未注入模拟鸟击**。');
       } else if (entry.before && entry.after) {
         lines.push('**' + label + '** · ' + formatChange(entry));
       } else if (entry.name === 'run_simulation' && out.preview) {
@@ -875,6 +1001,12 @@
       }
     });
 
+    var nozzle = currentNozzleReference();
+    if (nozzle) {
+      lines.push('**当前工况台 · 标准巡航** · ' + formatNozzleCondition(nozzle) + '。');
+      lines.push('**当前参考读数** · ' + formatNozzleReadouts(nozzle) + '。');
+      return lines.join('\n');
+    }
     var r = readPanelResult();
     if (r && r.ok) {
       lines.push('**当前工况台** · ' + formatCondition(r.inputs) + '。');
@@ -923,8 +1055,10 @@
             var out;
             if (!impl) {
               out = { ok: false, error: '未授权的技能：' + name };
-            } else if (name === 'inject_fault' && !/鸟击|撞鸟|吸鸟|鸟撞|bird\s*strike/i.test(text)) {
+            } else if (name === 'inject_fault' && (!/鸟击|撞鸟|吸鸟|鸟撞|bird[ -]?strike/i.test(text) || mentionsBirdStrikeClear(text))) {
               out = { ok: false, error: '需要用户明确提出鸟击演示' };
+            } else if (name === 'clear_bird_strike' && !isBirdStrikeClearRequest(text)) {
+              out = { ok: false, error: '请明确要求撤销模拟鸟击。' };
             } else {
               try { out = impl(args); }
               catch (e) { out = { ok: false, error: '技能执行异常：' + (e && e.message) }; }
@@ -946,7 +1080,7 @@
 
         if (!trace.length && !retriedWithoutTools) {
           retriedWithoutTools = true;
-          messages.push({ role: 'user', content: '上一轮没有工具调用。请根据我最初的请求发出真实工具调用。执行设定用 set_condition 或 adjust_condition，假设工况用 run_simulation，读取工况用 get_engine_state，原理问题用 explain。' });
+          messages.push({ role: 'user', content: '上一轮没有工具调用。请根据我最初的请求选择对应工具。修改几何用对应的几何工具，喷口先锁定标准巡航，撤销鸟击用 clear_bird_strike。读取工况用 get_engine_state。' });
           round(toolRounds);
           return;
         }
@@ -1239,6 +1373,8 @@
   // ============================ 导出 ============================
   window.AERO_LLM = {
     handle: handle,
+    mentionsBirdStrikeClear: mentionsBirdStrikeClear,
+    isBirdStrikeClearRequest: isBirdStrikeClearRequest,
     send: send,
     open: openModal,
     close: closeModal,
