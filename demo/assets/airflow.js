@@ -73,6 +73,63 @@
     return c.copy(RAMP[RAMP.length - 1].c);
   }
 
+  // ---------- 温度/压强映射（issue #13-2） ----------
+  // 沿程温度按截面温度分段插值：进气 t2 → 压气机出口 t3 → 燃烧室出口 t4 → 涡轮出口 t5（EGT）
+  function clamp01(v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
+
+  function stationTempAt(u, st, t2) {
+    if (u <= 0.12) return t2;
+    if (u <= 0.45) return t2 + (st.t3C - t2) * (u - 0.12) / 0.33;
+    if (u <= 0.60) return st.t3C + (st.t4C - st.t3C) * (u - 0.45) / 0.15;
+    if (u <= 0.82) return st.t4C + (st.t5C - st.t4C) * (u - 0.60) / 0.22;
+    return st.t5C;
+  }
+
+  // 颜色跟着温度走：288 K 附近冷蓝，越接近燃烧室出口越白、偏橙
+  function stationColor(u, st, t2, out) {
+    var span = Math.max(80, (st.t4C || 1000) - 288);
+    var h = clamp01((stationTempAt(u, st, t2) - 288) / span);
+    return rampColor(0.30 + 0.70 * h, out);
+  }
+
+  // 压强 → 亮度：OPR 越大，气流带越亮（"密度"的视觉近似）
+  function pressureGain(result) {
+    var opr = result && typeof result.opr === 'number' ? result.opr : 25;
+    return 0.80 + 0.55 * clamp01((opr - 12) / 32);
+  }
+
+  var stationKey = '';
+
+  // 结果变了才重算顶点色，避免每帧遍历所有顶点
+  function applyStationColors(state, result) {
+    if (!result || !result.stations || !tubes.length) return;
+    var st = result.stations;
+    if (typeof st.t3C !== 'number' || typeof st.t4C !== 'number') return;
+    var key = [st.t3C, st.t4C, st.t45C, st.t5C, result.opr, result.fpr].join('|');
+    if (key === stationKey) return;
+    stationKey = key;
+
+    var t2 = (state && typeof state.h === 'number') ? (288.15 - 0.0065 * state.h) : 288.15;
+    var gain = pressureGain(result);
+    var tmp = new THREE.Color();
+
+    for (var t = 0; t < tubes.length; t += 1) {
+      var mesh = tubes[t];
+      if (!mesh.userData.core) continue;
+      var geo = mesh.geometry;
+      var pos = geo.attributes.position;
+      var col = geo.attributes.color;
+      if (!col) continue;
+      for (var i = 0; i < pos.count; i += 1) {
+        var x = pos.getX(i);
+        var u = clamp01((x - X0) / (X1 - X0));
+        stationColor(u, st, t2, tmp).multiplyScalar(gain);
+        col.setXYZ(i, tmp.r, tmp.g, tmp.b);
+      }
+      col.needsUpdate = true;
+    }
+  }
+
   // 生成一张径向渐变贴图：给光点用，做出"发光"而不是"实心点"
   function makeGlowTexture() {
     var size = 64;
@@ -228,7 +285,16 @@
 
     phase = (phase + base * 0.05 * step) % 1;
 
+    // 截面温度/压强变了才重算管道颜色（内部按 key 去重）
+    if (result && result.stations) applyStationColors(state, result);
+
     // 光点位置：在采样点之间线性插值，避免每帧调曲线求值
+    var st = (result && result.stations) ? result.stations : null;
+    var t2 = (state && typeof state.h === 'number') ? (288.15 - 0.0065 * state.h) : 288.15;
+    var dCol = dotGeo ? dotGeo.attributes.color : null;
+    var dTmp = dCol ? new THREE.Color() : null;
+    var dGain = pressureGain(result);
+
     for (var i = 0; i < DOTS; i += 1) {
       var info = dotInfo[i];
       info.u += base * info.speed * 0.055 * step;
@@ -244,8 +310,19 @@
       dotPos[i * 3] = a.x + (b.x - a.x) * k;
       dotPos[i * 3 + 1] = a.y + (b.y - a.y) * k;
       dotPos[i * 3 + 2] = a.z + (b.z - a.z) * k;
+
+      // 光点颜色跟着它所在位置的温度走，外涵保持冷蓝
+      if (dCol && dTmp) {
+        if (st && info.path.core && typeof st.t4C === 'number') {
+          stationColor(info.u, st, t2, dTmp).multiplyScalar(dGain);
+        } else {
+          dTmp.copy(BYPASS_C);
+        }
+        dCol.setXYZ(i, dTmp.r, dTmp.g, dTmp.b);
+      }
     }
     dotGeo.attributes.position.needsUpdate = true;
+    if (dCol) dCol.needsUpdate = true;
 
     // 整体亮度：EGT 高时核心流更亮一点（热端更"烧"）
     var hot = 0;

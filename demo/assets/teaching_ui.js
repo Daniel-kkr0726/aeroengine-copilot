@@ -22,6 +22,7 @@
     holdMs: 1600,        // 最后一个字落下后，停留多久再切下一步
     minMs: 5000,         // 再短也不能低于 5 秒，否则来不及看
     maxMs: 40000,        // 再长也不超过 40 秒，防止某一步卡死
+    speechRate: 1.05,    // 配音语速（浏览器语音合成偏慢，略快一点）
     speed: 1             // 全局倍速：1 = 正常，1.5 = 快一半，2 = 一倍速
   };
 
@@ -105,6 +106,11 @@
     var dur = stepMs(s);
     if (text) typewriter(body, text, Math.max(600, dur - NARRATION.holdMs));
 
+    // 配音：勾了「配音」才念，切步时先 cancel 再念，避免叠音
+    if (window.AERO_VOICE && window.AERO_VOICE.isEnabled()) {
+      window.AERO_VOICE.speak((s.title || '') + '。' + body, { rate: NARRATION.speechRate || 1 });
+    }
+
     var counter = $('teachStep');
     if (counter) counter.textContent = (i + 1) + ' / ' + steps.length;
 
@@ -120,6 +126,7 @@
 
   function goExit() {
     clearAll();
+    if (window.AERO_VOICE) window.AERO_VOICE.cancel();
     idx = -1;
     var sub = $('teachSub');
     if (sub) sub.hidden = true;

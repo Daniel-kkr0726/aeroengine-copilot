@@ -30,7 +30,7 @@
   var VOL = 0.22;       // 总音量上限：默认开，所以整体压得比较低（约 -13 dB）
   var MIN_MS = 90;      // 参数刷新节流
   var DUCK_LEVEL = 0.72; // 讲解放映时压掉的幅度
-  var DEFAULT_ON = true; // 没存过偏好时默认开（第一次点击页面后才真正出声）
+  var DEFAULT_ON = false; // 没存过偏好时默认关：音效是加分项，不该在观众没同意时先出声
 
   var ctx = null;
   var built = false;

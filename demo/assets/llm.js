@@ -606,25 +606,15 @@
     return JSON.stringify([fact.condition, fact.severity, fact.performance, fact.stations]);
   }
 
-  // 无故障时只丢弃"断言存在损伤/鸟击"的整句；带否定的句子要保留，
-  // 否则模型写一句"不能据此判断叶片损伤"就会被整段丢掉，部件卡显示"在线讲解暂不可用"。
-  var NARRATION_DAMAGE = /(?:风扇|叶片|压气机|涡轮|发动机|核心机)[^。；;\n]{0,10}(?:受损|损伤|断裂|故障)/;
-  var NARRATION_BIRD = /鸟击|撞鸟|吸鸟|鸟撞|鸟类撞击|bird\s*strike|异物(?:撞击|吸入)/i;
-  var NARRATION_NEGATION = /不|未|无|非|没有|并非|避免|防止|切勿|不要/;
+  // 无故障时的"别乱说故障"由 Prompt 从源头约束（见 NO_FAULT_GUARD），
+  // 不再用正则解析自然语言否定——转折、双重否定、主语前置都穷举不完，
+  // 越补越容易把正常的否定句误删、把真幻觉放行。
+  var NO_FAULT_GUARD = '当前发动机健康（fault 为空）：只讲解正常工况的推力、温度与喘振裕度表现。' +
+    '不要提及鸟击、撞鸟、异物吸入或任何部件受损/损伤/断裂/故障，也不要写“未发生损伤”“没有故障”这类否定句。';
 
-  function narrationSentenceAssertsDamage(sentence) {
-    var hit = sentence.match(NARRATION_DAMAGE) || sentence.match(NARRATION_BIRD);
-    if (!hit) return false;
-    return !NARRATION_NEGATION.test(sentence.slice(0, hit.index));
-  }
-
-  function readNarrationText(data, fault) {
+  function readNarrationText(data) {
     var content = data?.choices?.[0]?.message?.content;
-    var text = typeof content === 'string' ? content.trim() : '';
-    if (!text || fault === 'bird_strike') return text;
-    return text.split(/(?<=[。；;!?！？\n])/).filter(function (sentence) {
-      return !narrationSentenceAssertsDamage(sentence);
-    }).join('').trim();
+    return typeof content === 'string' ? content.trim() : '';
   }
 
   function refreshNarratorOffline(snap) {
@@ -681,7 +671,12 @@
     var msgs = [
       { role: 'system', content: SYSTEM_PROMPT },
       { role: 'system', content: stateBlock },
-      { role: 'user', content: '请根据以下结构化事实，用 2—3 句中文播报工况、几何设定和安全余量。fault 为 null 时省略模拟故障描述。不要调用工具：' + JSON.stringify(fact) }
+      {
+        role: 'user',
+        content: '请根据以下结构化事实，用 2—3 句中文播报工况、几何设定和安全余量。' +
+          (fact.condition.fault ? '' : NO_FAULT_GUARD + ' ') +
+          '不要调用工具：' + JSON.stringify(fact)
+      }
     ];
 
     try {
@@ -855,7 +850,7 @@
       {
         role: 'system',
         content: '你是涡扇发动机教学演示的讲解员。只依据给出的教学仿真状态，用两句简短中文讲解当前部件及其告警。fanD 是风扇直径倍率。故障以 fault 字段为准，fault 为空时只讲当前工况和几何设定。' +
-          (result.fault === 'bird_strike' ? '模拟鸟击强度是仿真设定，裕度下降是模型计算的影响。' : '') +
+          (result.fault === 'bird_strike' ? '模拟鸟击强度是仿真设定，裕度下降是模型计算的影响。' : NO_FAULT_GUARD + ' ') +
           '读数由卡片单独展示，无需复述具体数值。不要推断实际叶片损伤，也不要提供真机操作处置建议。' + HIGHLIGHT_GUIDANCE
       },
       {

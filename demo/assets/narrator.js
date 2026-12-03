@@ -77,12 +77,18 @@
   function render(html, meta) {
     var body = $('narratorBody');
     if (!body) return { ok: false, error: 'narrator dom missing' };
-    lastHtml = html == null ? '' : String(html);
+    var next = html == null ? '' : String(html);
+    var changed = next !== lastHtml;
+    lastHtml = next;
     lastMeta = meta || { src: 'offline', calls: [] };
     body.innerHTML = lastHtml || '<span class="muted">（等待状态…）</span>';
     setSrc(lastMeta);
     busy(false);
     open();                       // 首次调用自动打开
+    // 配音：只在内容真的变了时念，后台同步不会一直重复同一句
+    if (changed && window.AERO_VOICE && window.AERO_VOICE.isEnabled()) {
+      window.AERO_VOICE.speak(lastHtml);
+    }
     return { ok: true };
   }
 
